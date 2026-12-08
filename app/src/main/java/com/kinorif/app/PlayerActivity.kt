@@ -43,11 +43,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.kinorif.app.data.Episode
 import com.kinorif.app.data.WatchHistoryItem
 import com.kinorif.app.data.WatchHistoryManager
 import com.kinorif.app.ui.theme.KinoColors
 import com.kinorif.app.ui.theme.KinoRifTheme
 import kotlinx.coroutines.delay
+import org.json.JSONArray
 import java.io.File
 
 class PlayerActivity : ComponentActivity() {
@@ -62,6 +64,7 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_IS_SERIES = "extra_is_series"
         private const val EXTRA_SEASONS_COUNT = "extra_seasons_count"
         private const val EXTRA_EPISODES_COUNT = "extra_episodes_count"
+        private const val EXTRA_EPISODES_JSON = "extra_episodes_json"
         private const val EXTRA_SEASON = "extra_season"
         private const val EXTRA_EPISODE = "extra_episode"
         private const val EXTRA_POSITION = "extra_position"
@@ -77,6 +80,7 @@ class PlayerActivity : ComponentActivity() {
             isSeries: Boolean = false,
             seasonsCount: Int = 1,
             episodesCount: Int = 1,
+            episodesJson: String = "[]",
             season: Int = 1,
             episode: Int = 1,
             startPositionMs: Long = 0L
@@ -91,6 +95,7 @@ class PlayerActivity : ComponentActivity() {
                 putExtra(EXTRA_IS_SERIES, isSeries)
                 putExtra(EXTRA_SEASONS_COUNT, seasonsCount.coerceAtLeast(1))
                 putExtra(EXTRA_EPISODES_COUNT, episodesCount.coerceAtLeast(1))
+                putExtra(EXTRA_EPISODES_JSON, episodesJson)
                 putExtra(EXTRA_SEASON, season)
                 putExtra(EXTRA_EPISODE, episode)
                 putExtra(EXTRA_POSITION, startPositionMs)
@@ -113,6 +118,8 @@ class PlayerActivity : ComponentActivity() {
         val isSeries = intent.getBooleanExtra(EXTRA_IS_SERIES, false)
         val seasonsCount = intent.getIntExtra(EXTRA_SEASONS_COUNT, 1).coerceAtLeast(1)
         val episodesCount = intent.getIntExtra(EXTRA_EPISODES_COUNT, 1).coerceAtLeast(1)
+        val episodesJson = intent.getStringExtra(EXTRA_EPISODES_JSON) ?: "[]"
+        val episodes = parseEpisodesJson(episodesJson)
         val initSeason = intent.getIntExtra(EXTRA_SEASON, 1).coerceIn(1, seasonsCount)
         val initEpisode = intent.getIntExtra(EXTRA_EPISODE, 1).coerceIn(1, episodesCount)
         val savedPos = WatchHistoryManager.getProgress(id)?.positionMs ?: 0L
@@ -130,12 +137,34 @@ class PlayerActivity : ComponentActivity() {
                     isSeries = isSeries,
                     seasonsCount = seasonsCount,
                     episodesCount = episodesCount,
+                    episodes = episodes,
                     initSeason = initSeason,
                     initEpisode = initEpisode,
                     startPositionMs = startPos,
                     onBack = { finish() }
                 )
             }
+        }
+    }
+
+    private fun parseEpisodesJson(raw: String): List<Episode> {
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<Episode>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                list.add(
+                    Episode(
+                        season = o.optInt("season", 1),
+                        number = o.optInt("number", 1),
+                        title = o.optString("title", "Серия"),
+                        streamUrl = o.optString("streamUrl", "")
+                    )
+                )
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -160,6 +189,7 @@ private fun FullscreenPlayerScreen(
     isSeries: Boolean,
     seasonsCount: Int,
     episodesCount: Int,
+    episodes: List<Episode>,
     initSeason: Int,
     initEpisode: Int,
     startPositionMs: Long,
@@ -170,11 +200,26 @@ private fun FullscreenPlayerScreen(
 
     var currentSeason by remember { mutableIntStateOf(initSeason) }
     var currentEpisode by remember { mutableIntStateOf(initEpisode) }
+    var currentUrl by remember {
+        mutableStateOf(
+            episodes.firstOrNull { it.season == initSeason && it.number == initEpisode }?.streamUrl
+                ?.takeIf { it.isNotBlank() } ?: urlOrPath
+        )
+    }
     var selectedQuality by remember { mutableStateOf(initialQuality) }
 
     var showSeasonMenu by remember { mutableStateOf(false) }
     var showEpisodeMenu by remember { mutableStateOf(false) }
     var showQualityMenu by remember { mutableStateOf(false) }
+
+    val availableSeasons = remember(episodes, seasonsCount) {
+        if (episodes.isNotEmpty()) episodes.map { it.season }.distinct().sorted()
+        else (1..seasonsCount).toList()
+    }
+    val availableEpisodes = remember(episodes, currentSeason, episodesCount) {
+        val eps = episodes.filter { it.season == currentSeason }.map { it.number }.distinct().sorted()
+        if (eps.isNotEmpty()) eps else (1..episodesCount).toList()
+    }
 
     val player = remember {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -187,7 +232,7 @@ private fun FullscreenPlayerScreen(
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
-                val uri = if (isLocal) Uri.fromFile(File(urlOrPath)) else Uri.parse(urlOrPath)
+                val uri = if (isLocal) Uri.fromFile(File(currentUrl)) else Uri.parse(currentUrl)
                 setMediaItem(MediaItem.fromUri(uri))
                 prepare()
                 if (startPositionMs > 2000L) {
@@ -195,6 +240,22 @@ private fun FullscreenPlayerScreen(
                 }
                 playWhenReady = true
             }
+    }
+
+    fun switchEpisode(newSeason: Int, newEpisode: Int) {
+        currentSeason = newSeason
+        currentEpisode = newEpisode
+        val epStream = episodes.firstOrNull { it.season == newSeason && it.number == newEpisode }?.streamUrl
+        if (!epStream.isNullOrBlank() && epStream != currentUrl) {
+            currentUrl = epStream
+            val uri = if (isLocal) Uri.fromFile(File(epStream)) else Uri.parse(epStream)
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.prepare()
+            player.seekTo(0L)
+            player.playWhenReady = true
+        } else {
+            player.seekTo(0L)
+        }
     }
 
     fun applyQuality(q: String) {
@@ -228,7 +289,7 @@ private fun FullscreenPlayerScreen(
                 id = id,
                 title = title,
                 posterUrl = posterUrl,
-                streamUrl = urlOrPath,
+                streamUrl = currentUrl,
                 pageUrl = pageUrl,
                 positionMs = pos,
                 durationMs = dur,
@@ -378,14 +439,13 @@ private fun FullscreenPlayerScreen(
                                     onDismissRequest = { showSeasonMenu = false },
                                     modifier = Modifier.background(KinoColors.Surface)
                                 ) {
-                                    (1..seasonsCount).forEach { s ->
+                                    availableSeasons.forEach { s ->
                                         DropdownMenuItem(
                                             text = { Text("Сезон $s", color = KinoColors.TextPrimary) },
                                             onClick = {
-                                                currentSeason = s
-                                                currentEpisode = 1
+                                                val firstEp = episodes.filter { it.season == s }.minOfOrNull { it.number } ?: 1
                                                 showSeasonMenu = false
-                                                player.seekTo(0L)
+                                                switchEpisode(s, firstEp)
                                                 saveWatchState()
                                             }
                                         )
@@ -403,13 +463,12 @@ private fun FullscreenPlayerScreen(
                                     onDismissRequest = { showEpisodeMenu = false },
                                     modifier = Modifier.background(KinoColors.Surface)
                                 ) {
-                                    (1..episodesCount).forEach { ep ->
+                                    availableEpisodes.forEach { ep ->
                                         DropdownMenuItem(
                                             text = { Text("Серия $ep", color = KinoColors.TextPrimary) },
                                             onClick = {
-                                                currentEpisode = ep
                                                 showEpisodeMenu = false
-                                                player.seekTo(0L)
+                                                switchEpisode(currentSeason, ep)
                                                 saveWatchState()
                                             }
                                         )

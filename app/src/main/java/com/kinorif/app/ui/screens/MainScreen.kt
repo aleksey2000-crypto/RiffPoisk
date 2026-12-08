@@ -105,6 +105,16 @@ fun MainScreen(
             resolvingId = null
             detailMovie = null
             val saved = WatchHistoryManager.getProgress(resolved.id)
+            val epsJson = org.json.JSONArray().apply {
+                resolved.episodes.forEach { ep ->
+                    put(org.json.JSONObject().apply {
+                        put("season", ep.season)
+                        put("number", ep.number)
+                        put("title", ep.title)
+                        put("streamUrl", ep.streamUrl)
+                    })
+                }
+            }.toString()
             PlayerActivity.launch(
                 context = context,
                 id = resolved.id,
@@ -116,6 +126,7 @@ fun MainScreen(
                 isSeries = resolved.isSeries,
                 seasonsCount = resolved.seasonsCount,
                 episodesCount = resolved.episodesCount,
+                episodesJson = epsJson,
                 season = saved?.season ?: 1,
                 episode = saved?.episode ?: 1,
                 startPositionMs = saved?.positionMs ?: 0L

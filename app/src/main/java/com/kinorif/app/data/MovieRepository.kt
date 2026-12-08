@@ -1,9 +1,12 @@
 package com.kinorif.app.data
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MovieRepository {
     private val baseUrl = "https://kinogo-10.biz"
@@ -39,18 +42,40 @@ class MovieRepository {
         val ogImage = Regex("""<meta[^>]+property="og:image"[^>]+content="([^"]+)"""")
             .find(html)?.groupValues?.get(1)
 
-        val embedUrls = Regex("""(?:src|data-src|data-url)="(https://(?:api\.datavex\.ws|cinemar\.cc)/embed/[^"]+)"""")
+        val h1Title = Regex("""<h1[^>]*>(.*?)</h1>""", RegexOption.DOT_MATCHES_ALL)
+            .find(html)?.groupValues?.get(1)
+            ?.replace(Regex("<[^>]+>"), "")
+            ?.trim() ?: movie.title
+
+        val embedUrls = Regex("""(?:src|data-src|data-url)="(https?://(?:api\.datavex\.ws|cinemar\.cc)/embed/[^"]+)"""")
             .findAll(html)
             .map { it.groupValues[1] }
             .distinct()
             .toList()
 
         var resolvedStream = movie.streamUrl
-        for (embed in embedUrls) {
-            val stream = extractStreamFromEmbed(embed)
-            if (stream.isNotBlank()) {
-                resolvedStream = stream
-                break
+        var parsedEpisodes = emptyList<Episode>()
+
+        // 1. Prefer Datavex because it gives plain JSON with direct .m3u8 HLS per episode!
+        val datavexUrl = embedUrls.firstOrNull { it.contains("api.datavex.ws") }
+        if (datavexUrl != null) {
+            val dvResult = parseDatavexEmbed(datavexUrl, movie.pageUrl)
+            if (dvResult.first.isNotEmpty()) {
+                parsedEpisodes = dvResult.first
+                resolvedStream = parsedEpisodes.first().streamUrl
+            } else if (dvResult.second.isNotBlank()) {
+                resolvedStream = dvResult.second
+            }
+        }
+
+        // 2. Fallback or supplement from Cinemar #2 playlist JSON
+        if (parsedEpisodes.isEmpty()) {
+            val cinemarUrl = embedUrls.firstOrNull { it.contains("cinemar.cc") }
+            if (cinemarUrl != null) {
+                val cmEpisodes = parseCinemarEmbed(cinemarUrl, movie.pageUrl, resolvedStream)
+                if (cmEpisodes.isNotEmpty()) {
+                    parsedEpisodes = cmEpisodes
+                }
             }
         }
 
@@ -58,55 +83,157 @@ class MovieRepository {
             resolvedStream = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4"
         }
 
-        // Parse real seasonsCount and episodesCount from series page HTML
-        val seasonRangeMax = Regex("""(?:\d+\s*-\s*)?(\d+)\s*сезон""", RegexOption.IGNORE_CASE)
-            .findAll(html)
-            .mapNotNull { it.groupValues[1].toIntOrNull() }
-            .filter { it in 1..30 }
-            .maxOrNull() ?: 1
+        // If still no episodes parsed for a series, parse ONLY from <h1> title (never sidebar!)
+        if (movie.isSeries && parsedEpisodes.isEmpty()) {
+            val sCount = Regex("""(?:\d+\s*-\s*)?(\d+)\s*сезон""", RegexOption.IGNORE_CASE)
+                .find(h1Title)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20) ?: 1
+            val list = mutableListOf<Episode>()
+            for (s in 1..sCount) {
+                list.add(Episode(s, 1, "Сезон $s • Серия 1", resolvedStream))
+            }
+            parsedEpisodes = list
+        }
 
-        val episodeMax = Regex("""(?:\d+\s*-\s*)?(\d+)\s*сери[яий]""", RegexOption.IGNORE_CASE)
-            .findAll(html)
-            .mapNotNull { it.groupValues[1].toIntOrNull() }
-            .filter { it in 1..100 }
-            .maxOrNull() ?: if (movie.isSeries) 10 else 1
-
-        val realSeasons = if (movie.isSeries) seasonRangeMax.coerceAtLeast(1) else 1
-        val realEpisodes = if (movie.isSeries) episodeMax.coerceAtLeast(1) else 1
+        val realSeasons = if (parsedEpisodes.isNotEmpty()) {
+            parsedEpisodes.map { it.season }.distinct().size.coerceAtLeast(1)
+        } else 1
+        val realEpisodes = if (parsedEpisodes.isNotEmpty()) {
+            parsedEpisodes.filter { it.season == parsedEpisodes.first().season }.size.coerceAtLeast(1)
+        } else 1
 
         movie.copy(
             description = if (!descMatch.isNullOrBlank()) descMatch else movie.description,
             posterUrl = if (!ogImage.isNullOrBlank()) ogImage else movie.posterUrl,
             streamUrl = resolvedStream,
             seasonsCount = realSeasons,
-            episodesCount = realEpisodes
+            episodesCount = realEpisodes,
+            episodes = parsedEpisodes
         )
     }
 
-    private fun extractStreamFromEmbed(embedUrl: String): String {
+    private fun parseDatavexEmbed(embedUrl: String, referer: String): Pair<List<Episode>, String> {
         return try {
-            val req = Request.Builder()
-                .url(embedUrl)
-                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                .header("Referer", "$baseUrl/")
-                .build()
-            KinogoClient.http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return ""
-                val body = resp.body?.string() ?: return ""
-                val m3u8 = Regex("""https?://[^\s"'<>]+\.(?:m3u8|mp4)[^\s"'<>]*""").find(body)
-                m3u8?.value?.replace("\\/", "/") ?: ""
+            val body = fetchPage(embedUrl, referer)
+            if (body.isBlank()) return emptyList<Episode>() to ""
+
+            val episodes = mutableListOf<Episode>()
+            val seasonsIdx = body.indexOf("seasons:")
+            if (seasonsIdx != -1) {
+                val arrStart = body.indexOf("[", seasonsIdx)
+                if (arrStart != -1) {
+                    val jsonStr = extractBalancedJsonArray(body, arrStart)
+                    if (jsonStr != null) {
+                        val seasonsArr = JSONArray(jsonStr)
+                        for (i in 0 until seasonsArr.length()) {
+                            val sObj = seasonsArr.getJSONObject(i)
+                            val sNum = sObj.optInt("season", i + 1)
+                            val epsArr = sObj.optJSONArray("episodes") ?: continue
+                            for (j in 0 until epsArr.length()) {
+                                val epObj = epsArr.getJSONObject(j)
+                                val epNum = epObj.optString("episode", "${j + 1}").toIntOrNull() ?: (j + 1)
+                                val hls = epObj.optString("hls", "").replace("\\/", "/")
+                                val title = epObj.optString("title", "Серия $epNum")
+                                if (hls.isNotBlank()) {
+                                    episodes.add(Episode(sNum, epNum, title, hls))
+                                }
+                            }
+                        }
+                    }
+                }
             }
+
+            val fallbackStream = Regex("""https?://[^\s"'<>]+\.(?:m3u8|mp4)[^\s"'<>]*""")
+                .find(body)?.value?.replace("\\/", "/") ?: ""
+
+            episodes to fallbackStream
         } catch (_: Exception) {
-            ""
+            emptyList<Episode>() to ""
         }
     }
 
-    private fun fetchPage(url: String): String {
+    private fun parseCinemarEmbed(embedUrl: String, referer: String, fallbackStream: String): List<Episode> {
+        return try {
+            val body = fetchPage(embedUrl, referer)
+            if (body.isBlank()) return emptyList()
+            val match = Regex(""""file"\s*:\s*"(#2[^"]+)"""").find(body) ?: return emptyList()
+            val raw = match.groupValues[1]
+            val t = raw.substring(2)
+            val dm = t.substring(0, 2).toInt()
+            val sep = dm.toChar().toString()
+            val parts = t.substring(2).split(sep)
+            val sb = StringBuilder()
+            for (p in parts) {
+                if (p.length > 32) {
+                    val e = p.last().digitToIntOrNull() ?: 0
+                    if (e > 0 && 2 * e < p.length - e - 1) {
+                        sb.append(p.substring(2 * e, p.length - e - 1))
+                        sb.append(p.substring(0, e))
+                    } else {
+                        sb.append(p)
+                    }
+                } else {
+                    sb.append(p)
+                }
+            }
+            var b64 = sb.toString()
+            val pad = (4 - b64.length % 4) % 4
+            b64 += "=".repeat(pad)
+            val decoded = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
+            val arr = JSONArray(decoded)
+            val episodes = mutableListOf<Episode>()
+            for (i in 0 until arr.length()) {
+                val sObj = arr.getJSONObject(i)
+                val sTitle = sObj.optString("title", "Сезон ${i + 1}")
+                val sNum = Regex("""\d+""").find(sTitle)?.value?.toIntOrNull() ?: (i + 1)
+                val folder = sObj.optJSONArray("folder") ?: continue
+                for (j in 0 until folder.length()) {
+                    val epObj = folder.getJSONObject(j)
+                    val epTitle = epObj.optString("title", "Серия ${j + 1}")
+                    val epNum = Regex("""\d+""").find(epTitle)?.value?.toIntOrNull() ?: (j + 1)
+                    episodes.add(Episode(sNum, epNum, epTitle, fallbackStream))
+                }
+            }
+            episodes
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun extractBalancedJsonArray(text: String, startIdx: Int): String? {
+        var depth = 0
+        var inStr = false
+        var escaped = false
+        for (i in startIdx until text.length) {
+            val c = text[i]
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (c == '\\' && inStr) {
+                escaped = true
+                continue
+            }
+            if (c == '"') {
+                inStr = !inStr
+                continue
+            }
+            if (!inStr) {
+                if (c == '[') depth++
+                else if (c == ']') {
+                    depth--
+                    if (depth == 0) return text.substring(startIdx, i + 1)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun fetchPage(url: String, referer: String = "$baseUrl/"): String {
         return try {
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-                .header("Referer", "$baseUrl/")
+                .header("Referer", referer)
                 .build()
             KinogoClient.http.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string() ?: "" else ""
@@ -213,11 +340,11 @@ class MovieRepository {
                 posterUrl = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&q=80",
                 streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
                 isSeries = true,
-                seasonsCount = 2,
+                seasonsCount = 1,
+                episodesCount = 2,
                 episodes = listOf(
                     Episode(1, 1, "Серия 1: Ночной прилив", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"),
-                    Episode(1, 2, "Серия 2: Сигнал маяка", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4"),
-                    Episode(2, 1, "Сезон 2 • Серия 1", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4")
+                    Episode(1, 2, "Серия 2: Сигнал маяка", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4")
                 )
             )
         )
