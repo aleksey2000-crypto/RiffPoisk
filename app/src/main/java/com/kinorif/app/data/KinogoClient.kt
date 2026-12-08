@@ -1,0 +1,85 @@
+package com.kinorif.app.data
+
+import android.content.Context
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+
+object KinogoClient {
+    private var initialized = false
+    private lateinit var prefs: android.content.SharedPreferences
+
+    fun init(context: Context) {
+        if (initialized) return
+        prefs = context.applicationContext.getSharedPreferences("kinorif_cookies", Context.MODE_PRIVATE)
+        initialized = true
+    }
+
+    private val cookieJar = object : CookieJar {
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            if (!initialized) return
+            val existing = loadMap().toMutableMap()
+            cookies.forEach { c ->
+                existing["${url.host}|${c.name}"] = c.value
+            }
+            val arr = JSONArray()
+            existing.forEach { (k, v) ->
+                arr.put(JSONObject().apply {
+                    put("k", k)
+                    put("v", v)
+                })
+            }
+            prefs.edit().putString("cookies", arr.toString()).apply()
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            if (!initialized) return emptyList()
+            val map = loadMap()
+            return map.entries
+                .filter { it.key.startsWith("${url.host}|") }
+                .map {
+                    val name = it.key.substringAfter("|")
+                    Cookie.Builder()
+                        .domain(url.host)
+                        .path("/")
+                        .name(name)
+                        .value(it.value)
+                        .build()
+                }
+        }
+
+        private fun loadMap(): Map<String, String> {
+            val raw = prefs.getString("cookies", "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            val map = mutableMapOf<String, String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                map[o.optString("k")] = o.optString("v")
+            }
+            return map
+        }
+    }
+
+    fun clearCookies() {
+        if (initialized) prefs.edit().clear().apply()
+    }
+
+    fun hasKinogoSession(): Boolean {
+        if (!initialized) return false
+        val raw = prefs.getString("cookies", "") ?: ""
+        return raw.contains("dle_user_id") || raw.contains("PHPSESSID")
+    }
+
+    val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .cookieJar(cookieJar)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+}

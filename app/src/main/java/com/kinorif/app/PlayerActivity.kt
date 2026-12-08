@@ -1,0 +1,572 @@
+package com.kinorif.app
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import com.kinorif.app.data.WatchHistoryItem
+import com.kinorif.app.data.WatchHistoryManager
+import com.kinorif.app.ui.theme.KinoColors
+import com.kinorif.app.ui.theme.KinoRifTheme
+import kotlinx.coroutines.delay
+import java.io.File
+
+class PlayerActivity : ComponentActivity() {
+
+    companion object {
+        private const val EXTRA_ID = "extra_id"
+        private const val EXTRA_URL = "extra_url"
+        private const val EXTRA_TITLE = "extra_title"
+        private const val EXTRA_POSTER = "extra_poster"
+        private const val EXTRA_PAGE_URL = "extra_page_url"
+        private const val EXTRA_IS_LOCAL = "extra_is_local"
+        private const val EXTRA_IS_SERIES = "extra_is_series"
+        private const val EXTRA_SEASONS_COUNT = "extra_seasons_count"
+        private const val EXTRA_EPISODES_COUNT = "extra_episodes_count"
+        private const val EXTRA_SEASON = "extra_season"
+        private const val EXTRA_EPISODE = "extra_episode"
+        private const val EXTRA_POSITION = "extra_position"
+
+        fun launch(
+            context: Context,
+            id: String,
+            urlOrPath: String,
+            title: String,
+            posterUrl: String = "",
+            pageUrl: String = "",
+            isLocal: Boolean = false,
+            isSeries: Boolean = false,
+            seasonsCount: Int = 1,
+            episodesCount: Int = 1,
+            season: Int = 1,
+            episode: Int = 1,
+            startPositionMs: Long = 0L
+        ) {
+            val intent = Intent(context, PlayerActivity::class.java).apply {
+                putExtra(EXTRA_ID, id)
+                putExtra(EXTRA_URL, urlOrPath)
+                putExtra(EXTRA_TITLE, title)
+                putExtra(EXTRA_POSTER, posterUrl)
+                putExtra(EXTRA_PAGE_URL, pageUrl)
+                putExtra(EXTRA_IS_LOCAL, isLocal)
+                putExtra(EXTRA_IS_SERIES, isSeries)
+                putExtra(EXTRA_SEASONS_COUNT, seasonsCount.coerceAtLeast(1))
+                putExtra(EXTRA_EPISODES_COUNT, episodesCount.coerceAtLeast(1))
+                putExtra(EXTRA_SEASON, season)
+                putExtra(EXTRA_EPISODE, episode)
+                putExtra(EXTRA_POSITION, startPositionMs)
+            }
+            context.startActivity(intent)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WatchHistoryManager.init(applicationContext)
+        enableImmersiveFullscreen()
+
+        val id = intent.getStringExtra(EXTRA_ID) ?: System.currentTimeMillis().toString()
+        val urlOrPath = intent.getStringExtra(EXTRA_URL) ?: ""
+        val title = intent.getStringExtra(EXTRA_TITLE) ?: "RiffPoisk Плеер"
+        val posterUrl = intent.getStringExtra(EXTRA_POSTER) ?: ""
+        val pageUrl = intent.getStringExtra(EXTRA_PAGE_URL) ?: ""
+        val isLocal = intent.getBooleanExtra(EXTRA_IS_LOCAL, false)
+        val isSeries = intent.getBooleanExtra(EXTRA_IS_SERIES, false)
+        val seasonsCount = intent.getIntExtra(EXTRA_SEASONS_COUNT, 1).coerceAtLeast(1)
+        val episodesCount = intent.getIntExtra(EXTRA_EPISODES_COUNT, 1).coerceAtLeast(1)
+        val initSeason = intent.getIntExtra(EXTRA_SEASON, 1).coerceIn(1, seasonsCount)
+        val initEpisode = intent.getIntExtra(EXTRA_EPISODE, 1).coerceIn(1, episodesCount)
+        val savedPos = WatchHistoryManager.getProgress(id)?.positionMs ?: 0L
+        val startPos = intent.getLongExtra(EXTRA_POSITION, 0L).let { if (it > 0L) it else savedPos }
+
+        setContent {
+            KinoRifTheme {
+                FullscreenPlayerScreen(
+                    id = id,
+                    urlOrPath = urlOrPath,
+                    title = title,
+                    posterUrl = posterUrl,
+                    pageUrl = pageUrl,
+                    isLocal = isLocal,
+                    isSeries = isSeries,
+                    seasonsCount = seasonsCount,
+                    episodesCount = episodesCount,
+                    initSeason = initSeason,
+                    initEpisode = initEpisode,
+                    startPositionMs = startPos,
+                    onBack = { finish() }
+                )
+            }
+        }
+    }
+
+    private fun enableImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun FullscreenPlayerScreen(
+    id: String,
+    urlOrPath: String,
+    title: String,
+    posterUrl: String,
+    pageUrl: String,
+    isLocal: Boolean,
+    isSeries: Boolean,
+    seasonsCount: Int,
+    episodesCount: Int,
+    initSeason: Int,
+    initEpisode: Int,
+    startPositionMs: Long,
+    onBack: () -> Unit
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val initialQuality by WatchHistoryManager.preferredQuality.collectAsState()
+
+    var currentSeason by remember { mutableIntStateOf(initSeason) }
+    var currentEpisode by remember { mutableIntStateOf(initEpisode) }
+    var selectedQuality by remember { mutableStateOf(initialQuality) }
+
+    var showSeasonMenu by remember { mutableStateOf(false) }
+    var showEpisodeMenu by remember { mutableStateOf(false) }
+    var showQualityMenu by remember { mutableStateOf(false) }
+
+    val player = remember {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            .setDefaultRequestProperties(mapOf("Referer" to "https://kinogo-10.biz/"))
+        val mediaSourceFactory = DefaultMediaSourceFactory(context)
+            .setDataSourceFactory(if (isLocal) DefaultDataSource.Factory(context) else httpFactory)
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .apply {
+                val uri = if (isLocal) Uri.fromFile(File(urlOrPath)) else Uri.parse(urlOrPath)
+                setMediaItem(MediaItem.fromUri(uri))
+                prepare()
+                if (startPositionMs > 2000L) {
+                    seekTo(startPositionMs)
+                }
+                playWhenReady = true
+            }
+    }
+
+    fun applyQuality(q: String) {
+        selectedQuality = q
+        WatchHistoryManager.setPreferredQuality(q)
+        val builder = player.trackSelectionParameters.buildUpon()
+        when (q) {
+            "1080p" -> builder.setMaxVideoSize(1920, 1080)
+            "720p" -> builder.setMaxVideoSize(1280, 720)
+            "480p" -> builder.setMaxVideoSize(854, 480)
+            else -> builder.clearVideoSizeConstraints()
+        }
+        player.trackSelectionParameters = builder.build()
+    }
+
+    LaunchedEffect(initialQuality) {
+        applyQuality(initialQuality)
+    }
+
+    var isPlaying by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var currentPos by remember { mutableLongStateOf(startPositionMs) }
+    var duration by remember { mutableLongStateOf(0L) }
+    var fillScreen by remember { mutableStateOf(true) }
+
+    fun saveWatchState() {
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val dur = player.duration.coerceAtLeast(0L)
+        WatchHistoryManager.saveProgress(
+            WatchHistoryItem(
+                id = id,
+                title = title,
+                posterUrl = posterUrl,
+                streamUrl = urlOrPath,
+                pageUrl = pageUrl,
+                positionMs = pos,
+                durationMs = dur,
+                isSeries = isSeries,
+                season = currentSeason,
+                episode = currentEpisode,
+                isLocal = isLocal,
+                updatedAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing) saveWatchState()
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            saveWatchState()
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    LaunchedEffect(player) {
+        while (true) {
+            currentPos = player.currentPosition.coerceAtLeast(0L)
+            duration = player.duration.coerceAtLeast(0L)
+            if (currentPos > 3000L) saveWatchState()
+            delay(1500)
+        }
+    }
+
+    LaunchedEffect(controlsVisible, isPlaying, showSeasonMenu, showEpisodeMenu, showQualityMenu) {
+        if (controlsVisible && isPlaying && !showSeasonMenu && !showEpisodeMenu && !showQualityMenu) {
+            delay(4000)
+            controlsVisible = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { controlsVisible = !controlsVisible }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    this.player = player
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                }
+            },
+            update = { view ->
+                view.resizeMode = if (fillScreen) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color(0xCC07080D),
+                                Color(0x22000000),
+                                Color(0xDD07080D)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 24.dp, vertical = 18.dp)
+            ) {
+                // Top bar: Back + Title + Series Season/Episode + Quality + Fullscreen
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                saveWatchState()
+                                onBack()
+                            },
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0x33FFFFFF))
+                                .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Назад", tint = Color.White)
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = title,
+                                color = Color.White,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (isLocal) "Офлайн • На устройстве"
+                                else if (isSeries) "Сезон $currentSeason • Серия $currentEpisode • $selectedQuality"
+                                else "RiffPoisk HD • $selectedQuality",
+                                color = KinoColors.AccentSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Season & Episode selectors for series
+                        if (isSeries) {
+                            Box {
+                                TopPillButton(
+                                    text = "Сезон $currentSeason ▾",
+                                    onClick = { showSeasonMenu = true }
+                                )
+                                DropdownMenu(
+                                    expanded = showSeasonMenu,
+                                    onDismissRequest = { showSeasonMenu = false },
+                                    modifier = Modifier.background(KinoColors.Surface)
+                                ) {
+                                    (1..seasonsCount).forEach { s ->
+                                        DropdownMenuItem(
+                                            text = { Text("Сезон $s", color = KinoColors.TextPrimary) },
+                                            onClick = {
+                                                currentSeason = s
+                                                currentEpisode = 1
+                                                showSeasonMenu = false
+                                                player.seekTo(0L)
+                                                saveWatchState()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box {
+                                TopPillButton(
+                                    text = "Серия $currentEpisode ▾",
+                                    onClick = { showEpisodeMenu = true }
+                                )
+                                DropdownMenu(
+                                    expanded = showEpisodeMenu,
+                                    onDismissRequest = { showEpisodeMenu = false },
+                                    modifier = Modifier.background(KinoColors.Surface)
+                                ) {
+                                    (1..episodesCount).forEach { ep ->
+                                        DropdownMenuItem(
+                                            text = { Text("Серия $ep", color = KinoColors.TextPrimary) },
+                                            onClick = {
+                                                currentEpisode = ep
+                                                showEpisodeMenu = false
+                                                player.seekTo(0L)
+                                                saveWatchState()
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quality selector
+                        Box {
+                            TopPillButton(
+                                text = selectedQuality,
+                                icon = Icons.Rounded.Settings,
+                                onClick = { showQualityMenu = true }
+                            )
+                            DropdownMenu(
+                                expanded = showQualityMenu,
+                                onDismissRequest = { showQualityMenu = false },
+                                modifier = Modifier.background(KinoColors.Surface)
+                            ) {
+                                listOf("Авто", "1080p", "720p", "480p").forEach { q ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = if (q == selectedQuality) "✓ $q" else q,
+                                                color = if (q == selectedQuality) KinoColors.Accent else KinoColors.TextPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        },
+                                        onClick = {
+                                            applyQuality(q)
+                                            showQualityMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { fillScreen = !fillScreen },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0x33FFFFFF))
+                                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(12.dp))
+                        ) {
+                            Icon(
+                                if (fillScreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                "Масштаб",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Center glowing controls
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(36.dp)
+                ) {
+                    IconButton(
+                        onClick = { player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0L)) },
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x33FFFFFF))
+                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                    ) {
+                        Icon(Icons.Rounded.Replay10, "-10 сек", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+
+                    IconButton(
+                        onClick = { if (player.isPlaying) player.pause() else player.play() },
+                        modifier = Modifier
+                            .size(78.dp)
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(listOf(KinoColors.Accent, KinoColors.AccentSecondary))
+                            )
+                    ) {
+                        Icon(
+                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            "Play/Pause",
+                            tint = Color.White,
+                            modifier = Modifier.size(42.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { player.seekTo(player.currentPosition + 10_000) },
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x33FFFFFF))
+                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                    ) {
+                        Icon(Icons.Rounded.Forward10, "+10 сек", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                }
+
+                // Bottom seekbar
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                ) {
+                    val safeDuration = duration.coerceAtLeast(1L)
+                    Slider(
+                        value = (currentPos.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
+                        onValueChange = { frac ->
+                            player.seekTo((frac * safeDuration).toLong())
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = KinoColors.Accent,
+                            activeTrackColor = KinoColors.Accent,
+                            inactiveTrackColor = Color(0x55FFFFFF)
+                        )
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(formatTime(currentPos), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(formatTime(duration), color = KinoColors.TextSecondary, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopPillButton(
+    text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x44FFFFFF))
+            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+        }
+        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val totalSec = (ms / 1000).coerceAtLeast(0)
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return "%02d:%02d".format(min, sec)
+}
