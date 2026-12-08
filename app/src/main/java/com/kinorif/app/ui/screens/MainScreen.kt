@@ -236,19 +236,57 @@ fun MainScreen(
                         progressMap = progressMap,
                         downloads = downloads,
                         onResume = { item ->
-                            PlayerActivity.launch(
-                                context = context,
-                                id = item.id,
-                                urlOrPath = item.streamUrl,
-                                title = item.title,
-                                posterUrl = item.posterUrl,
-                                pageUrl = item.pageUrl,
-                                isLocal = item.isLocal,
-                                isSeries = item.isSeries,
-                                season = item.season,
-                                episode = item.episode,
-                                startPositionMs = item.positionMs
-                            )
+                            scope.launch {
+                                var epsJson = item.episodesJson
+                                var seasonsCnt = 1
+                                var episodesCnt = 1
+                                var stream = item.streamUrl
+                                if (item.isSeries && !item.isLocal && (epsJson == "[]" || epsJson.isBlank()) && item.pageUrl.isNotBlank()) {
+                                    val resolved = repository.resolveStreamUrl(
+                                        Movie(
+                                            id = item.id,
+                                            title = item.title,
+                                            year = "",
+                                            rating = "",
+                                            genre = "",
+                                            description = "",
+                                            posterUrl = item.posterUrl,
+                                            pageUrl = item.pageUrl,
+                                            streamUrl = item.streamUrl,
+                                            isSeries = true
+                                        )
+                                    )
+                                    seasonsCnt = resolved.seasonsCount
+                                    episodesCnt = resolved.episodesCount
+                                    if (resolved.streamUrl.isNotBlank()) stream = resolved.streamUrl
+                                    epsJson = org.json.JSONArray().apply {
+                                        resolved.episodes.forEach { ep ->
+                                            put(org.json.JSONObject().apply {
+                                                put("season", ep.season)
+                                                put("number", ep.number)
+                                                put("title", ep.title)
+                                                put("streamUrl", ep.streamUrl)
+                                            })
+                                        }
+                                    }.toString()
+                                }
+                                PlayerActivity.launch(
+                                    context = context,
+                                    id = item.id,
+                                    urlOrPath = stream,
+                                    title = item.title,
+                                    posterUrl = item.posterUrl,
+                                    pageUrl = item.pageUrl,
+                                    isLocal = item.isLocal,
+                                    isSeries = item.isSeries,
+                                    seasonsCount = seasonsCnt,
+                                    episodesCount = episodesCnt,
+                                    episodesJson = epsJson,
+                                    season = item.season,
+                                    episode = item.episode,
+                                    startPositionMs = item.positionMs
+                                )
+                            }
                         },
                         onOpenDetail = { detailMovie = it },
                         onPlay = { playMovie(it) },

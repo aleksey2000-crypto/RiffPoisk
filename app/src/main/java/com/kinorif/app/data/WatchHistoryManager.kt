@@ -17,6 +17,7 @@ data class WatchHistoryItem(
     val isSeries: Boolean,
     val season: Int,
     val episode: Int,
+    val episodesJson: String = "[]",
     val isLocal: Boolean,
     val updatedAt: Long
 )
@@ -83,6 +84,7 @@ object WatchHistoryManager {
                     isSeries = o.optBoolean("isSeries", false),
                     season = o.optInt("season", 1),
                     episode = o.optInt("episode", 1),
+                    episodesJson = o.optString("episodesJson", "[]"),
                     isLocal = o.optBoolean("isLocal", false),
                     updatedAt = o.optLong("updatedAt", 0L)
                 )
@@ -106,6 +108,7 @@ object WatchHistoryManager {
                     put("isSeries", it.isSeries)
                     put("season", it.season)
                     put("episode", it.episode)
+                    put("episodesJson", it.episodesJson)
                     put("isLocal", it.isLocal)
                     put("updatedAt", it.updatedAt)
                 }

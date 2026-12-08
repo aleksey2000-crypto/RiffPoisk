@@ -1,6 +1,6 @@
 {
-  "version_code": 3,
-  "version_name": "1.0.2",
+  "version_code": 4,
+  "version_name": "1.0.3",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "• Исправлено реальное число сезонов и серий\n• Переключение серий теперь запускает выбранную серию"
+  "changelog": "• Исправлен показ всех серий в сериалах (в том числе при продолжении просмотра и когда сезон начинается с 2+)\n• Прокручиваемый список серий в плеере"
 }

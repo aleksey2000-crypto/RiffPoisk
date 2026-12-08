@@ -120,8 +120,8 @@ class PlayerActivity : ComponentActivity() {
         val episodesCount = intent.getIntExtra(EXTRA_EPISODES_COUNT, 1).coerceAtLeast(1)
         val episodesJson = intent.getStringExtra(EXTRA_EPISODES_JSON) ?: "[]"
         val episodes = parseEpisodesJson(episodesJson)
-        val initSeason = intent.getIntExtra(EXTRA_SEASON, 1).coerceIn(1, seasonsCount)
-        val initEpisode = intent.getIntExtra(EXTRA_EPISODE, 1).coerceIn(1, episodesCount)
+        val initSeason = intent.getIntExtra(EXTRA_SEASON, 1)
+        val initEpisode = intent.getIntExtra(EXTRA_EPISODE, 1)
         val savedPos = WatchHistoryManager.getProgress(id)?.positionMs ?: 0L
         val startPos = intent.getLongExtra(EXTRA_POSITION, 0L).let { if (it > 0L) it else savedPos }
 
@@ -137,6 +137,7 @@ class PlayerActivity : ComponentActivity() {
                     isSeries = isSeries,
                     seasonsCount = seasonsCount,
                     episodesCount = episodesCount,
+                    episodesJson = episodesJson,
                     episodes = episodes,
                     initSeason = initSeason,
                     initEpisode = initEpisode,
@@ -189,6 +190,7 @@ private fun FullscreenPlayerScreen(
     isSeries: Boolean,
     seasonsCount: Int,
     episodesCount: Int,
+    episodesJson: String,
     episodes: List<Episode>,
     initSeason: Int,
     initEpisode: Int,
@@ -198,11 +200,23 @@ private fun FullscreenPlayerScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val initialQuality by WatchHistoryManager.preferredQuality.collectAsState()
 
-    var currentSeason by remember { mutableIntStateOf(initSeason) }
-    var currentEpisode by remember { mutableIntStateOf(initEpisode) }
+    val availableSeasons = remember(episodes, seasonsCount) {
+        if (episodes.isNotEmpty()) episodes.map { it.season }.distinct().sorted()
+        else (1..seasonsCount).toList()
+    }
+    var currentSeason by remember {
+        mutableIntStateOf(if (initSeason in availableSeasons) initSeason else availableSeasons.first())
+    }
+    val availableEpisodes = remember(episodes, currentSeason, episodesCount) {
+        val eps = episodes.filter { it.season == currentSeason }.map { it.number }.distinct().sorted()
+        if (eps.isNotEmpty()) eps else (1..episodesCount).toList()
+    }
+    var currentEpisode by remember {
+        mutableIntStateOf(if (initEpisode in availableEpisodes) initEpisode else availableEpisodes.first())
+    }
     var currentUrl by remember {
         mutableStateOf(
-            episodes.firstOrNull { it.season == initSeason && it.number == initEpisode }?.streamUrl
+            episodes.firstOrNull { it.season == currentSeason && it.number == currentEpisode }?.streamUrl
                 ?.takeIf { it.isNotBlank() } ?: urlOrPath
         )
     }
@@ -211,15 +225,6 @@ private fun FullscreenPlayerScreen(
     var showSeasonMenu by remember { mutableStateOf(false) }
     var showEpisodeMenu by remember { mutableStateOf(false) }
     var showQualityMenu by remember { mutableStateOf(false) }
-
-    val availableSeasons = remember(episodes, seasonsCount) {
-        if (episodes.isNotEmpty()) episodes.map { it.season }.distinct().sorted()
-        else (1..seasonsCount).toList()
-    }
-    val availableEpisodes = remember(episodes, currentSeason, episodesCount) {
-        val eps = episodes.filter { it.season == currentSeason }.map { it.number }.distinct().sorted()
-        if (eps.isNotEmpty()) eps else (1..episodesCount).toList()
-    }
 
     val player = remember {
         val httpFactory = DefaultHttpDataSource.Factory()
@@ -296,6 +301,7 @@ private fun FullscreenPlayerScreen(
                 isSeries = isSeries,
                 season = currentSeason,
                 episode = currentEpisode,
+                episodesJson = episodesJson,
                 isLocal = isLocal,
                 updatedAt = System.currentTimeMillis()
             )
@@ -461,7 +467,9 @@ private fun FullscreenPlayerScreen(
                                 DropdownMenu(
                                     expanded = showEpisodeMenu,
                                     onDismissRequest = { showEpisodeMenu = false },
-                                    modifier = Modifier.background(KinoColors.Surface)
+                                    modifier = Modifier
+                                        .heightIn(max = 300.dp)
+                                        .background(KinoColors.Surface)
                                 ) {
                                     availableEpisodes.forEach { ep ->
                                         DropdownMenuItem(
