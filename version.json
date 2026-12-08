@@ -1,6 +1,6 @@
 {
-  "version_code": 1,
-  "version_name": "1.0.0",
+  "version_code": 2,
+  "version_name": "1.0.1",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "• Первый релиз RiffPoisk\n• Автообновления через GitHub Releases\n• Сезоны, серии и выбор качества в плеере"
+  "changelog": "• Обновление 1.0.1: новый OLED-интерфейс, стартовая анимация и выбор реальных сезонов/серий"
 }
