@@ -1,13 +1,17 @@
 package com.kinorif.app.ui.screens
 
+import android.graphics.BitmapFactory
 import android.content.Intent
 import android.net.Uri
+import android.util.Base64
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -18,14 +22,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kinorif.app.data.AuthManager
 import com.kinorif.app.data.AuthResult
+import com.kinorif.app.data.TelegramPairing
 import com.kinorif.app.ui.components.KinoRifLogo
 import com.kinorif.app.ui.theme.KinoColors
 import kotlinx.coroutines.launch
@@ -41,17 +49,29 @@ fun AuthScreen(
     val previousLogin = authManager.currentUsername().takeUnless { it == "Гость" }.orEmpty()
     var isRegisterMode by remember { mutableStateOf(!authManager.needsTelegramLink()) }
     var username by remember { mutableStateOf(if (authManager.needsTelegramLink()) previousLogin else "") }
+    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var captchaStep by remember { mutableStateOf<TelegramPairing?>(null) }
+    var captchaText by remember { mutableStateOf("") }
 
     var generatedCodeHint by remember { mutableStateOf<String?>(null) }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    val captchaBitmap = remember(captchaStep?.captchaImageBase64) {
+        captchaStep?.captchaImageBase64?.takeIf(String::isNotBlank)?.let { encoded ->
+            runCatching {
+                val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
 
     LaunchedEffect(Unit) {
         val pending = authManager.pendingTelegramPairing()
         if (pending != null) {
+            isRegisterMode = false
             generatedCodeHint = pending.code
             isLoading = true
             val result = runCatching { authManager.finishTelegramPairing(pending) }
@@ -123,9 +143,11 @@ fun AuthScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (active) KinoColors.Accent else Color.Transparent)
-                            .clickable {
+                            .clickable(enabled = !isLoading) {
                                 isRegisterMode = reg
                                 errorText = null
+                                captchaStep = null
+                                captchaText = ""
                             }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
@@ -151,42 +173,85 @@ fun AuthScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it; errorText = null; if (isRegisterMode) captchaStep = null },
+                    label = { Text("Логин KinoGo") },
+                    leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
                 if (isRegisterMode) {
-                    Text(
-                        "KinoGo требует CAPTCHA для регистрации. Открой сайт, нажми «Принимаю», заполни форму и введи код с картинки. Если придёт письмо — подтверди email, затем вернись сюда.",
-                        color = KinoColors.TextSecondary,
-                        fontSize = 14.sp
-                    )
-                } else {
                     OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorText = null },
-                        label = { Text("Логин KinoGo") },
-                        leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                        value = email,
+                        onValueChange = { email = it; errorText = null; captchaStep = null },
+                        label = { Text("Email") },
+                        leadingIcon = { Icon(Icons.Rounded.Email, null) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     )
+                }
 
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it; errorText = null; if (isRegisterMode) captchaStep = null },
+                    label = { Text("Пароль") },
+                    leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                null
+                            )
+                        }
+                    },
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                if (isRegisterMode && captchaStep != null) {
+                    Text("Проверочный код KinoGo", color = KinoColors.TextSecondary, fontSize = 12.sp)
+                    if (captchaBitmap != null) {
+                        Image(
+                            bitmap = captchaBitmap!!,
+                            contentDescription = "Проверочный код KinoGo",
+                            contentScale = ContentScale.FillBounds,
+                            modifier = Modifier.width(180.dp).height(80.dp).clip(RoundedCornerShape(10.dp))
+                        )
+                    } else {
+                        Text("Не удалось показать картинку. Запроси новую.", color = KinoColors.TextSecondary, fontSize = 12.sp)
+                    }
                     OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; errorText = null },
-                        label = { Text("Пароль") },
-                        leadingIcon = { Icon(Icons.Rounded.Lock, null) },
-                        trailingIcon = {
-                            IconButton(onClick = { showPassword = !showPassword }) {
-                                Icon(
-                                    if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    null
-                                )
+                        value = captchaText,
+                        onValueChange = { captchaText = it.take(24); errorText = null },
+                        label = { Text("Код с картинки") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                isLoading = true
+                                runCatching { authManager.startTelegramPairing(username, email, password, register = true) }
+                                    .onSuccess { captchaStep = it; captchaText = ""; errorText = it.message.ifBlank { null } }
+                                    .onFailure { errorText = it.message ?: "Не удалось обновить изображение проверки." }
+                                isLoading = false
                             }
                         },
-                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp)
-                    )
+                        enabled = !isLoading
+                    ) {
+                        Text("Обновить картинку", color = KinoColors.Accent)
+                    }
+                }
 
+                if (!isRegisterMode) {
                     TextButton(
                         onClick = {
                             runCatching {
@@ -204,28 +269,13 @@ fun AuthScreen(
                     )
                 }
 
-                if (isRegisterMode) {
-                    Spacer(Modifier.height(4.dp))
-                    Button(
-                        onClick = {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://kinogo-10.biz/index.php?do=register")))
-                                isRegisterMode = false
-                                errorText = "После регистрации вернись сюда и войди с теми же логином и паролем — затем привяжем Telegram."
-                            }.onFailure { errorText = "Не удалось открыть регистрацию KinoGo. Открой kinogo-10.biz в браузере." }
-                        },
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
-                    ) {
-                        Text("Открыть регистрацию KinoGo", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                    }
-                }
-
-                if (!isRegisterMode) {
-                    HorizontalDivider(color = KinoColors.BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                    Text("Код привязки создаётся на сервере. Открой Telegram, отправь его боту Riff, затем вернись сюда.", color = KinoColors.TextSecondary, fontSize = 13.sp)
-                }
+                HorizontalDivider(color = KinoColors.BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+                Text(
+                    if (isRegisterMode) "Пароль получает только KinoGo. Для просмотра на ТВ сессия сохраняется на сервере Riff в зашифрованном виде."
+                    else "Пароль получает только KinoGo. Сессия сохраняется на сервере Riff для ТВ. Подтверди код в Telegram.",
+                    color = KinoColors.TextSecondary,
+                    fontSize = 13.sp
+                )
 
                 if (!isRegisterMode && authManager.needsTelegramLink()) {
                     Text("История и загрузки сохранены на этом устройстве. Войди в прежний аккаунт KinoGo, чтобы продолжить.", color = KinoColors.TextSecondary, fontSize = 12.sp)
@@ -248,38 +298,66 @@ fun AuthScreen(
                     }
                 }
 
-                if (isRegisterMode) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                } else {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                isLoading = true
-                                val res = runCatching {
-                                    val pairing = authManager.startTelegramPairing(username, "", password, register = false)
-                                    generatedCodeHint = pairing.code
-                                    if (pairing.botUrl.isNotBlank()) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pairing.botUrl)))
-                                    authManager.finishTelegramPairing(pairing)
-                                }.getOrElse { AuthResult(false, it.message ?: "Ошибка привязки Telegram") }
-                                isLoading = false
-                                if (res.success) onAuthenticated() else errorText = res.message
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            isLoading = true
+                            val pairing = runCatching {
+                                when {
+                                    !isRegisterMode -> authManager.startTelegramPairing(username, "", password, register = false)
+                                    captchaStep == null -> authManager.startTelegramPairing(username, email, password, register = true)
+                                    else -> authManager.completeKinogoRegistration(
+                                        captchaId = captchaStep!!.captchaId,
+                                        login = username,
+                                        email = email,
+                                        password = password,
+                                        captcha = captchaText
+                                    )
+                                }
+                            }.getOrElse {
+                                errorText = it.message ?: "Не удалось начать регистрацию KinoGo."
+                                null
                             }
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier.fillMaxWidth().height(54.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
-                        } else {
-                            Text(
-                                if (generatedCodeHint == null) "Продолжить через Telegram" else "Запросить новый код",
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = 15.sp
-                            )
+                            if (pairing != null) {
+                                if (pairing.needsCaptcha) {
+                                    captchaStep = pairing
+                                    captchaText = ""
+                                    errorText = pairing.message.ifBlank { null }
+                                } else {
+                                    captchaStep = null
+                                    isRegisterMode = false
+                                    password = ""
+                                    generatedCodeHint = pairing.code
+                                    runCatching {
+                                        if (pairing.botUrl.isNotBlank()) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pairing.botUrl)))
+                                        authManager.finishTelegramPairing(pairing)
+                                    }.onSuccess { result ->
+                                        if (result.success) onAuthenticated() else errorText = result.message
+                                    }.onFailure { errorText = it.message ?: "Не удалось подтвердить Telegram-код." }
+                                }
+                            }
+                            isLoading = false
                         }
+                    },
+                    enabled = !isLoading,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                    } else {
+                        Text(
+                            when {
+                                isRegisterMode && captchaStep == null -> "Показать проверочный код"
+                                isRegisterMode -> "Создать аккаунт и продолжить"
+                                generatedCodeHint == null -> "Продолжить через Telegram"
+                                else -> "Запросить новый код"
+                            },
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp
+                        )
                     }
                 }
 

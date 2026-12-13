@@ -80,8 +80,15 @@ object KinogoClient {
 
     fun hasKinogoSession(): Boolean {
         if (!initialized) return false
-        val raw = prefs.getString("cookies", "") ?: ""
-        return raw.contains("kinogo-10.biz|dle_user_id")
+        val raw = prefs.getString("cookies", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).any { index ->
+                val cookie = arr.getJSONObject(index)
+                cookie.optString("k") == "kinogo-10.biz|dle_user_id" &&
+                    cookie.optString("v").isNotBlank() && cookie.optString("v") != "0"
+            }
+        }.getOrDefault(false)
     }
 
     val http: OkHttpClient by lazy {

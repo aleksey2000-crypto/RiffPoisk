@@ -14,7 +14,17 @@ data class AuthResult(
     val message: String,
     val username: String = ""
 )
-data class TelegramPairing(val id: String, val code: String, val botUrl: String)
+data class TelegramPairing(
+    val id: String,
+    val code: String,
+    val botUrl: String,
+    val captchaId: String = "",
+    val captchaImageBase64: String = "",
+    val captchaMimeType: String = "image/jpeg",
+    val message: String = ""
+) {
+    val needsCaptcha: Boolean get() = captchaId.isNotBlank()
+}
 
 class AuthManager(context: Context) {
     private val prefs = context.getSharedPreferences("kinorif_auth", Context.MODE_PRIVATE)
@@ -29,16 +39,27 @@ class AuthManager(context: Context) {
 
     fun currentUsername(): String = prefs.getString("username", "Гость") ?: "Гость"
 
+    private val phone = PhoneKinogo()
+
     suspend fun startTelegramPairing(login: String, email: String, password: String, register: Boolean): TelegramPairing = withContext(Dispatchers.IO) {
-        val body = JSONObject().put("login", login.trim()).put("email", email.trim()).put("password", password).put("mode", if(register) "register" else "login")
-        val request = Request.Builder().url("$riffApi/api/riffpoisk/pair/start")
+        if (register) {
+            require(login.isNotBlank() && email.contains("@") && password.length >= 4) { "Заполни логин, email и пароль от 4 символов" }
+            phone.picture()
+        } else pair(login.trim(), phone.authenticate(login.trim(), password))
+    }
+
+    suspend fun completeKinogoRegistration(captchaId: String, login: String, email: String, password: String, captcha: String): TelegramPairing = withContext(Dispatchers.IO) {
+        pair(login.trim(), phone.authenticate(login.trim(), password, captchaId, email.trim(), captcha))
+    }
+
+    private fun pair(login: String, cookies: List<String>): TelegramPairing {
+        val body = JSONObject().put("login", login).put("cookies", org.json.JSONArray(cookies))
+        val request = Request.Builder().url("$riffApi/api/riffpoisk/pair/phone")
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        KinogoClient.http.newCall(request).execute().use { response ->
+        return KinogoClient.http.newCall(request).execute().use { response ->
             val result = JSONObject(response.body?.string().orEmpty())
-            check(response.isSuccessful) { result.optString("error", "Не удалось начать привязку Telegram") }
-            TelegramPairing(result.getString("id"), result.getString("code"), result.optString("botUrl")).also {
-                prefs.edit().putString("pairing_id", it.id).putString("pairing_code", it.code).putString("pairing_bot", it.botUrl).apply()
-            }
+            check(response.isSuccessful) { result.optString("error", "Ошибка подключения Telegram") }
+            result.toTelegramPairing().also(::savePendingPairing)
         }
     }
 
@@ -99,5 +120,23 @@ class AuthManager(context: Context) {
 
     private fun clearPendingTelegramPairing() {
         prefs.edit().remove("pairing_id").remove("pairing_code").remove("pairing_bot").apply()
+    }
+
+    private fun JSONObject.toTelegramPairing() = TelegramPairing(
+        id = optString("id"),
+        code = optString("code"),
+        botUrl = optString("botUrl"),
+        captchaId = optString("captchaId"),
+        captchaImageBase64 = optString("captchaImage"),
+        captchaMimeType = optString("captchaMimeType", "image/jpeg"),
+        message = optString("error")
+    )
+
+    private fun savePendingPairing(pairing: TelegramPairing) {
+        prefs.edit()
+            .putString("pairing_id", pairing.id)
+            .putString("pairing_code", pairing.code)
+            .putString("pairing_bot", pairing.botUrl)
+            .apply()
     }
 }
