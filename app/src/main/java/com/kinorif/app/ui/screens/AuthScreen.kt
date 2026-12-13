@@ -40,8 +40,9 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val previousLogin = authManager.currentUsername().takeUnless { it == "Гость" }.orEmpty()
     var isRegisterMode by remember { mutableStateOf(!authManager.needsTelegramLink()) }
-    var username by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(if (authManager.needsTelegramLink()) previousLogin else "") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -195,8 +196,30 @@ fun AuthScreen(
                     shape = RoundedCornerShape(14.dp)
                 )
 
+                if (!isRegisterMode) {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://kinogo-10.biz/index.php?do=lostpassword")))
+                            }.onFailure { errorText = "Не удалось открыть восстановление KinoGo. Открой kinogo-10.biz в браузере." }
+                        },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Забыли пароль?", color = KinoColors.Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                    Text(
+                        "На странице KinoGo укажи логин или email аккаунта и пройди CAPTCHA. Если email привязан, KinoGo отправит письмо для сброса пароля.",
+                        color = KinoColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
                 HorizontalDivider(color = KinoColors.BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
                 Text("Код привязки создаётся на сервере. Открой Telegram, отправь его боту Riff, затем вернись сюда.", color = KinoColors.TextSecondary, fontSize = 13.sp)
+
+                if (authManager.needsTelegramLink()) {
+                    Text("История и загрузки сохранены на этом устройстве. Войди в прежний аккаунт KinoGo, чтобы продолжить.", color = KinoColors.TextSecondary, fontSize = 12.sp)
+                }
 
                 if (generatedCodeHint != null) {
                     Box(
@@ -207,7 +230,7 @@ fun AuthScreen(
                             .padding(10.dp)
                     ) {
                         Text(
-                            text = "Код привязки: $generatedCodeHint\nОтправь его существующему боту Riff. Код действует 10 минут.",
+                            text = "Код привязки: $generatedCodeHint\nОтправь его существующему боту Riff. Код действует 15 минут.",
                             color = KinoColors.TextPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold

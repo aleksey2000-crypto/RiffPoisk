@@ -48,7 +48,7 @@ class AuthManager(context: Context) {
     }
 
     suspend fun finishTelegramPairing(pairing: TelegramPairing): AuthResult = withContext(Dispatchers.IO) {
-        repeat(300) {
+        repeat(450) {
             val body = JSONObject().put("id", pairing.id)
             val request = Request.Builder().url("$riffApi/api/riffpoisk/pair/status")
                 .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -79,7 +79,7 @@ class AuthManager(context: Context) {
             }
             delay(2000)
         }
-        AuthResult(false, "Не дождался подтверждения. Код ещё можно подтвердить, либо запроси новый после истечения 10 минут.")
+        AuthResult(false, "Не дождался подтверждения. Код ещё можно подтвердить, либо запроси новый после истечения 15 минут.")
     }
 
     fun logout() {

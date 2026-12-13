@@ -1,6 +1,6 @@
 {
-  "version_code": 6,
-  "version_name": "1.0.5",
+  "version_code": 7,
+  "version_name": "1.0.6",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "• Привязка KinoGo к вашему Telegram через бота Riff\n• Один код Telegram для входа в музыку и кино\n• Для ТВ добавлен выбор: Музыка или Кино\n• Исправлены проверка входа и сохранение сессии"
+  "changelog": "• Добавлена кнопка восстановления пароля KinoGo\n• Старый логин подставляется при повторном входе\n• Код привязки действует 15 минут\n• Ожидание после неудачных попыток входа сокращено до 3 минут"
 }
