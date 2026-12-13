@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -21,7 +20,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -43,7 +41,6 @@ fun AuthScreen(
     val previousLogin = authManager.currentUsername().takeUnless { it == "Гость" }.orEmpty()
     var isRegisterMode by remember { mutableStateOf(!authManager.needsTelegramLink()) }
     var username by remember { mutableStateOf(if (authManager.needsTelegramLink()) previousLogin else "") }
-    var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
@@ -154,49 +151,42 @@ fun AuthScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it; errorText = null },
-                    label = { Text("Логин KinoGo") },
-                    leadingIcon = { Icon(Icons.Rounded.Person, null) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                )
-
                 if (isRegisterMode) {
+                    Text(
+                        "KinoGo требует CAPTCHA для регистрации. Открой сайт, нажми «Принимаю», заполни форму и введи код с картинки. Если придёт письмо — подтверди email, затем вернись сюда.",
+                        color = KinoColors.TextSecondary,
+                        fontSize = 14.sp
+                    )
+                } else {
                     OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it; errorText = null },
-                        label = { Text("Email") },
-                        leadingIcon = { Icon(Icons.Rounded.Email, null) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        value = username,
+                        onValueChange = { username = it; errorText = null },
+                        label = { Text("Логин KinoGo") },
+                        leadingIcon = { Icon(Icons.Rounded.Person, null) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     )
-                }
 
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it; errorText = null },
-                    label = { Text("Пароль") },
-                    leadingIcon = { Icon(Icons.Rounded.Lock, null) },
-                    trailingIcon = {
-                        IconButton(onClick = { showPassword = !showPassword }) {
-                            Icon(
-                                if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                null
-                            )
-                        }
-                    },
-                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it; errorText = null },
+                        label = { Text("Пароль") },
+                        leadingIcon = { Icon(Icons.Rounded.Lock, null) },
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    null
+                                )
+                            }
+                        },
+                        visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
 
-                if (!isRegisterMode) {
                     TextButton(
                         onClick = {
                             runCatching {
@@ -214,14 +204,34 @@ fun AuthScreen(
                     )
                 }
 
-                HorizontalDivider(color = KinoColors.BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
-                Text("Код привязки создаётся на сервере. Открой Telegram, отправь его боту Riff, затем вернись сюда.", color = KinoColors.TextSecondary, fontSize = 13.sp)
+                if (isRegisterMode) {
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://kinogo-10.biz/index.php?do=register")))
+                                isRegisterMode = false
+                                errorText = "После регистрации вернись сюда и войди с теми же логином и паролем — затем привяжем Telegram."
+                            }.onFailure { errorText = "Не удалось открыть регистрацию KinoGo. Открой kinogo-10.biz в браузере." }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
+                    ) {
+                        Text("Открыть регистрацию KinoGo", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    }
+                }
 
-                if (authManager.needsTelegramLink()) {
+                if (!isRegisterMode) {
+                    HorizontalDivider(color = KinoColors.BorderSubtle, modifier = Modifier.padding(vertical = 4.dp))
+                    Text("Код привязки создаётся на сервере. Открой Telegram, отправь его боту Riff, затем вернись сюда.", color = KinoColors.TextSecondary, fontSize = 13.sp)
+                }
+
+                if (!isRegisterMode && authManager.needsTelegramLink()) {
                     Text("История и загрузки сохранены на этом устройстве. Войди в прежний аккаунт KinoGo, чтобы продолжить.", color = KinoColors.TextSecondary, fontSize = 12.sp)
                 }
 
-                if (generatedCodeHint != null) {
+                if (!isRegisterMode && generatedCodeHint != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,45 +248,38 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Button(
-                    onClick = {
-                        scope.launch {
-                            isLoading = true
-                            val res = runCatching {
-                                val pairing = authManager.startTelegramPairing(username, email, password, isRegisterMode)
-                                generatedCodeHint = pairing.code
-                                if (pairing.botUrl.isNotBlank()) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pairing.botUrl)))
-                                authManager.finishTelegramPairing(pairing)
-                            }.getOrElse { AuthResult(false, it.message ?: "Ошибка привязки Telegram") }
-                            isLoading = false
-                            if (res.success) onAuthenticated() else errorText = res.message
+                if (isRegisterMode) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                } else {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                isLoading = true
+                                val res = runCatching {
+                                    val pairing = authManager.startTelegramPairing(username, "", password, register = false)
+                                    generatedCodeHint = pairing.code
+                                    if (pairing.botUrl.isNotBlank()) context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pairing.botUrl)))
+                                    authManager.finishTelegramPairing(pairing)
+                                }.getOrElse { AuthResult(false, it.message ?: "Ошибка привязки Telegram") }
+                                isLoading = false
+                                if (res.success) onAuthenticated() else errorText = res.message
+                            }
+                        },
+                        enabled = !isLoading,
+                        modifier = Modifier.fillMaxWidth().height(54.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
+                    ) {
+                        if (isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
+                        } else {
+                            Text(
+                                if (generatedCodeHint == null) "Продолжить через Telegram" else "Запросить новый код",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp
+                            )
                         }
-                    },
-                    enabled = !isLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text(
-                            text = when {
-                                isLoading -> "Ожидаю подтверждение в Telegram…"
-                                generatedCodeHint == null -> "Продолжить через Telegram"
-                                else -> "Запросить новый код"
-                            },
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 15.sp
-                        )
                     }
                 }
 

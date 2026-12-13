@@ -1,6 +1,6 @@
 {
-  "version_code": 8,
-  "version_name": "1.0.7",
+  "version_code": 9,
+  "version_name": "1.0.8",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "• Обновления теперь проверяются до входа и регистрации\n• Убрана повторная проверка после авторизации\n• Улучшено сообщение при ошибке загрузки обновления"
+  "changelog": "• Исправлен сценарий регистрации KinoGo с CAPTCHA\n• Добавлена понятная инструкция перед созданием аккаунта\n• После регистрации можно сразу войти и привязать Telegram"
 }
