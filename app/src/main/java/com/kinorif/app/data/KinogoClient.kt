@@ -68,10 +68,20 @@ object KinogoClient {
         if (initialized) prefs.edit().clear().apply()
     }
 
+    fun importCookies(values: List<String>) {
+        if (!initialized) return
+        val arr = JSONArray()
+        values.forEach { value ->
+            val pair = value.substringBefore(';').split('=', limit = 2)
+            if (pair.size == 2 && pair[0].isNotBlank()) arr.put(JSONObject().put("k", "kinogo-10.biz|${pair[0]}").put("v", pair[1]))
+        }
+        prefs.edit().putString("cookies", arr.toString()).apply()
+    }
+
     fun hasKinogoSession(): Boolean {
         if (!initialized) return false
         val raw = prefs.getString("cookies", "") ?: ""
-        return raw.contains("dle_user_id") || raw.contains("PHPSESSID")
+        return raw.contains("kinogo-10.biz|dle_user_id")
     }
 
     val http: OkHttpClient by lazy {

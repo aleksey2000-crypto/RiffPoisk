@@ -1,6 +1,6 @@
 {
-  "version_code": 5,
-  "version_name": "1.0.4",
+  "version_code": 6,
+  "version_name": "1.0.5",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "• Двойное нажатие слева или справа перематывает видео на 10 секунд\n• Упрощён центральный интерфейс плеера\n• Исправлено управление ползунком и сохранением прогресса"
+  "changelog": "• Привязка KinoGo к вашему Telegram через бота Riff\n• Один код Telegram для входа в музыку и кино\n• Для ТВ добавлен выбор: Музыка или Кино\n• Исправлены проверка входа и сохранение сессии"
 }
