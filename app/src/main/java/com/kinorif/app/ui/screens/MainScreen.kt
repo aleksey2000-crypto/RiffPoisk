@@ -432,13 +432,31 @@ fun MainScreen(
         }
     }
 
+    val scanSite = androidx.activity.compose.rememberLauncherForActivityResult(
+        com.journeyapps.barcodescanner.ScanContract()
+    ) { result ->
+        val url = result.contents ?: return@rememberLauncherForActivityResult
+        val valid = url.matches(Regex("https://t[.]me/Rifflrc_bot[?]start=web_[A-Za-z0-9_-]{32}"))
+        if (!valid) android.widget.Toast.makeText(context,"Нужен QR-код сайта RiffPoisk",1).show()
+        else runCatching {
+            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }.onFailure { android.widget.Toast.makeText(context,"Откройте Telegram для подтверждения",1).show() }
+    }
     if (showQualityDialog) {
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
             containerColor = KinoColors.Surface,
-            title = { Text("Качество видео", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("Настройки", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        showQualityDialog = false
+                        scanSite.launch(com.journeyapps.barcodescanner.ScanOptions()
+                            .setDesiredBarcodeFormats("QR_CODE").setBeepEnabled(false)
+                            .setOrientationLocked(false).setPrompt("Наведите камеру на QR-код сайта RiffPoisk"))
+                    }) { Text("Войти на сайт по QR") }
+                    Text("Подтвердите вход в Telegram. Сверьте цифры на обоих экранах.", color = KinoColors.TextSecondary)
+                    Text("Качество видео", color = Color.White)
                     listOf("Авто", "1080p", "720p", "480p").forEach { q ->
                         val selected = q == preferredQuality
                         Row(
@@ -1119,7 +1137,7 @@ private fun AccountTab(
         AccountMenuCard(
             icon = Icons.Rounded.Diamond,
             iconTint = KinoColors.TextSecondary,
-            title = "Качество видео",
+            title = "Настройки и вход по QR",
             subtitle = "Выбрано: $preferredQuality (нажмите для смены)",
             onClick = onOpenQuality
         )

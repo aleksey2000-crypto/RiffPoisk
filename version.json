@@ -1,6 +1,6 @@
 {
-  "version_code": 10,
-  "version_name": "1.0.9",
+  "version_code": 11,
+  "version_name": "1.0.10",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "• Вход и регистрация напрямую в KinoGo с телефона\n• Проверочный код с картинки внутри приложения\n• Привязка Telegram после входа"
+  "changelog": "Вход на сайт RiffPoisk по QR-коду в настройках профиля. Подтверждение в Telegram."
 }
