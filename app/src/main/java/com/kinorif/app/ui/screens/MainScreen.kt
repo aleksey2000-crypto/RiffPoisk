@@ -75,10 +75,6 @@ fun MainScreen(
     var updateProgress by remember { mutableStateOf<Int?>(null) }
     var updateStatusMsg by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        updateInfo = UpdateManager.checkForUpdate(context)
-    }
-
     val categories = listOf(
         "/" to "Всё",
         "/serialy/" to "Сериалы",
