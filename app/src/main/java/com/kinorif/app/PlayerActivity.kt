@@ -13,7 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -285,6 +286,10 @@ private fun FullscreenPlayerScreen(
     var currentPos by remember { mutableLongStateOf(startPositionMs) }
     var duration by remember { mutableLongStateOf(0L) }
     var fillScreen by remember { mutableStateOf(true) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubPosition by remember { mutableLongStateOf(startPositionMs) }
+    var seekFeedbackDirection by remember { mutableIntStateOf(0) }
+    var seekFeedbackCount by remember { mutableIntStateOf(0) }
 
     fun saveWatchState() {
         val pos = player.currentPosition.coerceAtLeast(0L)
@@ -324,11 +329,16 @@ private fun FullscreenPlayerScreen(
     }
 
     LaunchedEffect(player) {
+        var lastProgressSavedAt = 0L
         while (true) {
             currentPos = player.currentPosition.coerceAtLeast(0L)
             duration = player.duration.coerceAtLeast(0L)
-            if (currentPos > 3000L) saveWatchState()
-            delay(1500)
+            val now = System.currentTimeMillis()
+            if (currentPos > 3000L && now - lastProgressSavedAt >= 5000L) {
+                saveWatchState()
+                lastProgressSavedAt = now
+            }
+            delay(500)
         }
     }
 
@@ -339,14 +349,17 @@ private fun FullscreenPlayerScreen(
         }
     }
 
+    LaunchedEffect(seekFeedbackCount) {
+        if (seekFeedbackCount > 0) {
+            delay(750)
+            seekFeedbackDirection = 0
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { controlsVisible = !controlsVisible }
     ) {
         AndroidView(
             factory = { ctx ->
@@ -365,6 +378,59 @@ private fun FullscreenPlayerScreen(
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        // A single tap toggles the controls; a double tap seeks on the tapped side.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(player) {
+                    detectTapGestures(
+                        onTap = { controlsVisible = !controlsVisible },
+                        onDoubleTap = { tap ->
+                            val forward = tap.x >= size.width / 2f
+                            val current = player.currentPosition.coerceAtLeast(0L)
+                            val limit = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                            val target = if (forward) {
+                                (current + 10_000L).coerceAtMost(limit)
+                            } else {
+                                (current - 10_000L).coerceAtLeast(0L)
+                            }
+                            player.seekTo(target)
+                            currentPos = target
+                            controlsVisible = false
+                            seekFeedbackDirection = if (forward) 1 else -1
+                            seekFeedbackCount++
+                        }
+                    )
+                }
+        )
+
+        AnimatedVisibility(
+            visible = seekFeedbackDirection != 0,
+            modifier = Modifier
+                .align(if (seekFeedbackDirection < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                .padding(horizontal = 56.dp),
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xCC111318))
+                    .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (seekFeedbackDirection < 0) {
+                    Icon(Icons.Rounded.Replay10, null, tint = Color.White)
+                    Text("−10 сек", color = Color.White, fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text("+10 сек", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Rounded.Forward10, null, tint = Color.White)
+                }
+            }
+        }
 
         AnimatedVisibility(
             visible = controlsVisible,
@@ -531,50 +597,22 @@ private fun FullscreenPlayerScreen(
                     }
                 }
 
-                // Center glowing controls
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(36.dp)
+                // Keep only the main playback action in the center; seeking uses double taps.
+                IconButton(
+                    onClick = { if (player.isPlaying) player.pause() else player.play() },
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(KinoColors.Accent, KinoColors.AccentSecondary)))
+                        .border(1.dp, Color(0x55FFFFFF), CircleShape)
                 ) {
-                    IconButton(
-                        onClick = { player.seekTo((player.currentPosition - 10_000).coerceAtLeast(0L)) },
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x33FFFFFF))
-                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
-                    ) {
-                        Icon(Icons.Rounded.Replay10, "-10 сек", tint = Color.White, modifier = Modifier.size(30.dp))
-                    }
-
-                    IconButton(
-                        onClick = { if (player.isPlaying) player.pause() else player.play() },
-                        modifier = Modifier
-                            .size(78.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(listOf(KinoColors.Accent, KinoColors.AccentSecondary))
-                            )
-                    ) {
-                        Icon(
-                            if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            "Play/Pause",
-                            tint = Color.White,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { player.seekTo(player.currentPosition + 10_000) },
-                        modifier = Modifier
-                            .size(58.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x33FFFFFF))
-                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
-                    ) {
-                        Icon(Icons.Rounded.Forward10, "+10 сек", tint = Color.White, modifier = Modifier.size(30.dp))
-                    }
+                    Icon(
+                        if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        "Воспроизведение",
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp)
+                    )
                 }
 
                 // Bottom seekbar
@@ -584,10 +622,18 @@ private fun FullscreenPlayerScreen(
                         .align(Alignment.BottomCenter)
                 ) {
                     val safeDuration = duration.coerceAtLeast(1L)
+                    val displayedPosition = if (isScrubbing) scrubPosition else currentPos
                     Slider(
-                        value = (currentPos.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
+                        enabled = duration > 0L,
+                        value = (displayedPosition.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f),
                         onValueChange = { frac ->
-                            player.seekTo((frac * safeDuration).toLong())
+                            isScrubbing = true
+                            scrubPosition = (frac * safeDuration).toLong()
+                        },
+                        onValueChangeFinished = {
+                            player.seekTo(scrubPosition.coerceIn(0L, safeDuration))
+                            currentPos = scrubPosition.coerceIn(0L, safeDuration)
+                            isScrubbing = false
                         },
                         colors = SliderDefaults.colors(
                             thumbColor = KinoColors.Accent,
@@ -599,7 +645,7 @@ private fun FullscreenPlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(formatTime(currentPos), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        Text(formatTime(displayedPosition), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         Text(formatTime(duration), color = KinoColors.TextSecondary, fontSize = 12.sp)
                     }
                 }
