@@ -45,6 +45,8 @@ import com.kinorif.app.data.AuthManager
 import com.kinorif.app.data.DownloadManager
 import com.kinorif.app.data.DownloadedItem
 import com.kinorif.app.data.Movie
+import com.kinorif.app.isMoviePage
+import com.kinorif.app.openMoviePage
 import com.kinorif.app.data.MovieRepository
 import com.kinorif.app.data.UpdateManager
 import com.kinorif.app.data.WatchHistoryItem
@@ -88,17 +90,28 @@ fun MainScreen(
     val watchHistory by WatchHistoryManager.history.collectAsState()
     val preferredQuality by WatchHistoryManager.preferredQuality.collectAsState()
 
+    var unavailable by remember { mutableStateOf<Movie?>(null) }
     LaunchedEffect(searchQuery, selectedCategory) {
+        if (searchQuery.isNotBlank()) kotlinx.coroutines.delay(300)
         isLoading = true
         movies = repository.fetchCatalog(selectedCategory.first, searchQuery)
         isLoading = false
     }
 
+    suspend fun resolve(movie: Movie): Movie? {
+        if (resolvingId != null) return null
+        resolvingId = movie.id
+        val resolved = try { repository.resolveStreamUrl(movie) } finally { resolvingId = null }
+        if (resolved.streamUrl.isBlank()) {
+            unavailable = movie
+            return null
+        }
+        return resolved
+    }
+
     fun playMovie(movie: Movie) {
         scope.launch {
-            resolvingId = movie.id
-            val resolved = repository.resolveStreamUrl(movie)
-            resolvingId = null
+            val resolved = resolve(movie) ?: return@launch
             detailMovie = null
             val saved = WatchHistoryManager.getProgress(resolved.id)
             val epsJson = org.json.JSONArray().apply {
@@ -132,9 +145,7 @@ fun MainScreen(
 
     fun downloadMovie(movie: Movie) {
         scope.launch {
-            resolvingId = movie.id
-            val resolved = repository.resolveStreamUrl(movie)
-            resolvingId = null
+            val resolved = resolve(movie) ?: return@launch
             downloadManager.startDownload(
                 id = resolved.id,
                 title = resolved.title,
@@ -232,56 +243,14 @@ fun MainScreen(
                         progressMap = progressMap,
                         downloads = downloads,
                         onResume = { item ->
-                            scope.launch {
-                                var epsJson = item.episodesJson
-                                var seasonsCnt = 1
-                                var episodesCnt = 1
-                                var stream = item.streamUrl
-                                if (item.isSeries && !item.isLocal && (epsJson == "[]" || epsJson.isBlank()) && item.pageUrl.isNotBlank()) {
-                                    val resolved = repository.resolveStreamUrl(
-                                        Movie(
-                                            id = item.id,
-                                            title = item.title,
-                                            year = "",
-                                            rating = "",
-                                            genre = "",
-                                            description = "",
-                                            posterUrl = item.posterUrl,
-                                            pageUrl = item.pageUrl,
-                                            streamUrl = item.streamUrl,
-                                            isSeries = true
-                                        )
-                                    )
-                                    seasonsCnt = resolved.seasonsCount
-                                    episodesCnt = resolved.episodesCount
-                                    if (resolved.streamUrl.isNotBlank()) stream = resolved.streamUrl
-                                    epsJson = org.json.JSONArray().apply {
-                                        resolved.episodes.forEach { ep ->
-                                            put(org.json.JSONObject().apply {
-                                                put("season", ep.season)
-                                                put("number", ep.number)
-                                                put("title", ep.title)
-                                                put("streamUrl", ep.streamUrl)
-                                            })
-                                        }
-                                    }.toString()
-                                }
-                                PlayerActivity.launch(
-                                    context = context,
-                                    id = item.id,
-                                    urlOrPath = stream,
-                                    title = item.title,
-                                    posterUrl = item.posterUrl,
-                                    pageUrl = item.pageUrl,
-                                    isLocal = item.isLocal,
-                                    isSeries = item.isSeries,
-                                    seasonsCount = seasonsCnt,
-                                    episodesCount = episodesCnt,
-                                    episodesJson = epsJson,
-                                    season = item.season,
-                                    episode = item.episode,
-                                    startPositionMs = item.positionMs
-                                )
+                            if (item.isLocal) {
+                                PlayerActivity.launch(context = context, id = item.id, urlOrPath = item.streamUrl,
+                                    title = item.title, posterUrl = item.posterUrl, pageUrl = item.pageUrl,
+                                    isLocal = true, isSeries = item.isSeries, season = item.season,
+                                    episode = item.episode, startPositionMs = item.positionMs)
+                            } else {
+                                playMovie(Movie(item.id, item.title, "", "", "", "", item.posterUrl,
+                                    pageUrl = item.pageUrl, isSeries = item.isSeries))
                             }
                         },
                         onOpenDetail = { detailMovie = it },
@@ -437,7 +406,7 @@ fun MainScreen(
     ) { result ->
         val url = result.contents ?: return@rememberLauncherForActivityResult
         val valid = url.matches(Regex("https://t[.]me/Rifflrc_bot[?]start=web_[A-Za-z0-9_-]{32}"))
-        if (!valid) android.widget.Toast.makeText(context,"Нужен QR-код сайта RiffPoisk",1).show()
+        if (!valid) android.widget.Toast.makeText(context,"Нужен QR-код Riff или RiffPoisk",1).show()
         else runCatching {
             context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
         }.onFailure { android.widget.Toast.makeText(context,"Откройте Telegram для подтверждения",1).show() }
@@ -451,10 +420,10 @@ fun MainScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         showQualityDialog = false
-                        scanSite.launch(com.journeyapps.barcodescanner.ScanOptions()
+                        scanSite.launch(com.journeyapps.barcodescanner.ScanOptions().setCaptureActivity(com.kinorif.app.RiffScanActivity::class.java)
                             .setDesiredBarcodeFormats("QR_CODE").setBeepEnabled(false)
-                            .setOrientationLocked(false).setPrompt("Наведите камеру на QR-код сайта RiffPoisk"))
-                    }) { Text("Войти на сайт по QR") }
+                            .setOrientationLocked(false).setPrompt("Наведите камеру на QR-код Riff или RiffPoisk"))
+                    }) { Text("Войти на ТВ или сайт по QR") }
                     Text("Подтвердите вход в Telegram. Сверьте цифры на обоих экранах.", color = KinoColors.TextSecondary)
                     Text("Качество видео", color = Color.White)
                     listOf("Авто", "1080p", "720p", "480p").forEach { q ->
@@ -530,6 +499,22 @@ fun MainScreen(
             }
         )
     }
+    unavailable?.let { movie ->
+        AlertDialog(
+            onDismissRequest = { unavailable = null },
+            containerColor = KinoColors.Surface,
+            title = { Text("Видео недоступно в плеере", color = Color.White) },
+            text = { Text("Источник не вернул видео для «${movie.title}». Можно открыть страницу фильма в браузере.", color = Color.White) },
+            confirmButton = {
+                if (isMoviePage(movie.pageUrl)) TextButton(onClick = {
+                    unavailable = null
+                    openMoviePage(context, movie.pageUrl)
+                }) { Text("Открыть в браузере") }
+            },
+            dismissButton = { TextButton(onClick = { unavailable = null }) { Text("Закрыть") } }
+        )
+    }
+
 }
 
 @Composable

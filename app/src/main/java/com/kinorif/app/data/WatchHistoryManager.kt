@@ -67,11 +67,12 @@ object WatchHistoryManager {
     }
 
     private fun loadHistory(): List<WatchHistoryItem> {
-        val raw = prefs.getString("items", "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        val arr = runCatching { JSONArray(prefs.getString("items", "[]") ?: "[]") }
+            .getOrElse { return emptyList() }
         val list = mutableListOf<WatchHistoryItem>()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id").isBlank()) continue
             list.add(
                 WatchHistoryItem(
                     id = o.optString("id"),
@@ -90,7 +91,7 @@ object WatchHistoryManager {
                 )
             )
         }
-        return list.sortedByDescending { it.updatedAt }
+        return list.sortedByDescending { it.updatedAt }.distinctBy { it.id }.take(20)
     }
 
     private fun persist(list: List<WatchHistoryItem>) {

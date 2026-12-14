@@ -1,14 +1,17 @@
 package com.kinorif.app.data
 
+import android.content.res.AssetManager
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 
-class MovieRepository {
+class MovieRepository(private val assets: AssetManager) {
     private val baseUrl = "https://kinogo-10.biz"
 
     suspend fun fetchCatalog(categoryPath: String = "/", query: String = ""): List<Movie> =
@@ -23,7 +26,7 @@ class MovieRepository {
                 val parsed = parseShortstories(html)
                 if (parsed.isNotEmpty()) return@withContext parsed
             }
-            curatedFallback(query)
+            savedCatalog(categoryPath, query)
         }
 
     suspend fun resolveStreamUrl(movie: Movie): Movie = withContext(Dispatchers.IO) {
@@ -31,7 +34,7 @@ class MovieRepository {
         if (movie.pageUrl.isBlank()) return@withContext movie
 
         val html = fetchPage(movie.pageUrl)
-        if (html.isBlank()) return@withContext movie
+        if (html.isBlank()) return@withContext movie.copy(streamUrl = "", episodes = emptyList())
 
         val descMatch = Regex("""<div[^>]+class="[^"]*fullstory__text[^"]*"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL)
             .find(html)?.groupValues?.get(1)
@@ -42,57 +45,15 @@ class MovieRepository {
         val ogImage = Regex("""<meta[^>]+property="og:image"[^>]+content="([^"]+)"""")
             .find(html)?.groupValues?.get(1)
 
-        val h1Title = Regex("""<h1[^>]*>(.*?)</h1>""", RegexOption.DOT_MATCHES_ALL)
-            .find(html)?.groupValues?.get(1)
-            ?.replace(Regex("<[^>]+>"), "")
-            ?.trim() ?: movie.title
-
-        val embedUrls = Regex("""(?:src|data-src|data-url)="(https?://(?:api\.datavex\.ws|cinemar\.cc)/embed/[^"]+)"""")
-            .findAll(html)
-            .map { it.groupValues[1] }
-            .distinct()
-            .toList()
-
-        var resolvedStream = movie.streamUrl
-        var parsedEpisodes = emptyList<Episode>()
-
-        // 1. Prefer Datavex because it gives plain JSON with direct .m3u8 HLS per episode!
-        val datavexUrl = embedUrls.firstOrNull { it.contains("api.datavex.ws") }
-        if (datavexUrl != null) {
-            val dvResult = parseDatavexEmbed(datavexUrl, movie.pageUrl)
-            if (dvResult.first.isNotEmpty()) {
-                parsedEpisodes = dvResult.first
-                resolvedStream = parsedEpisodes.first().streamUrl
-            } else if (dvResult.second.isNotBlank()) {
-                resolvedStream = dvResult.second
+        val selection = selectPlayback(html) { url ->
+            if (url.contains("api.datavex.ws")) {
+                parseDatavexEmbed(url, movie.pageUrl)
+            } else {
+                parseCinemarEmbed(url, movie.pageUrl)
             }
         }
-
-        // 2. Fallback or supplement from Cinemar #2 playlist JSON
-        if (parsedEpisodes.isEmpty()) {
-            val cinemarUrl = embedUrls.firstOrNull { it.contains("cinemar.cc") }
-            if (cinemarUrl != null) {
-                val cmEpisodes = parseCinemarEmbed(cinemarUrl, movie.pageUrl, resolvedStream)
-                if (cmEpisodes.isNotEmpty()) {
-                    parsedEpisodes = cmEpisodes
-                }
-            }
-        }
-
-        if (resolvedStream.isBlank()) {
-            resolvedStream = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4"
-        }
-
-        // If still no episodes parsed for a series, parse ONLY from <h1> title (never sidebar!)
-        if (movie.isSeries && parsedEpisodes.isEmpty()) {
-            val sCount = Regex("""(?:\d+\s*-\s*)?(\d+)\s*сезон""", RegexOption.IGNORE_CASE)
-                .find(h1Title)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 20) ?: 1
-            val list = mutableListOf<Episode>()
-            for (s in 1..sCount) {
-                list.add(Episode(s, 1, "Сезон $s • Серия 1", resolvedStream))
-            }
-            parsedEpisodes = list
-        }
+        val resolvedStream = selection.second
+        val parsedEpisodes = selection.first
 
         val realSeasons = if (parsedEpisodes.isNotEmpty()) {
             parsedEpisodes.map { it.season }.distinct().size.coerceAtLeast(1)
@@ -151,51 +112,87 @@ class MovieRepository {
         }
     }
 
-    private fun parseCinemarEmbed(embedUrl: String, referer: String, fallbackStream: String): List<Episode> {
+    private fun parseCinemarEmbed(embedUrl: String, referer: String): Pair<List<Episode>, String> {
         return try {
             val body = fetchPage(embedUrl, referer)
-            if (body.isBlank()) return emptyList()
-            val match = Regex(""""file"\s*:\s*"(#2[^"]+)"""").find(body) ?: return emptyList()
-            val raw = match.groupValues[1]
-            val t = raw.substring(2)
-            val dm = t.substring(0, 2).toInt()
-            val sep = dm.toChar().toString()
-            val parts = t.substring(2).split(sep)
-            val sb = StringBuilder()
-            for (p in parts) {
-                if (p.length > 32) {
-                    val e = p.last().digitToIntOrNull() ?: 0
-                    if (e > 0 && 2 * e < p.length - e - 1) {
-                        sb.append(p.substring(2 * e, p.length - e - 1))
-                        sb.append(p.substring(0, e))
-                    } else {
-                        sb.append(p)
-                    }
-                } else {
-                    sb.append(p)
-                }
+            val encoded = Regex(""""file"\s*:\s*"(#2[^"]+)"""").find(body)?.groupValues?.get(1)
+                ?: return emptyList<Episode>() to ""
+            val t = encoded.substring(2)
+            val separator = t.substring(0, 2).toIntOrNull()?.toChar() ?: return emptyList<Episode>() to ""
+            val chunks = t.substring(2).split(separator).map { chunk ->
+                if (chunk.length > 32) {
+                    val n = chunk.last().digitToIntOrNull() ?: 0
+                    if (n > 0 && 2 * n < chunk.length - n - 1)
+                        chunk.substring(2 * n, chunk.length - n - 1) + chunk.substring(0, n)
+                    else chunk
+                } else chunk
             }
-            var b64 = sb.toString()
-            val pad = (4 - b64.length % 4) % 4
-            b64 += "=".repeat(pad)
-            val decoded = String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
-            val arr = JSONArray(decoded)
+            var base64 = chunks.joinToString("")
+            base64 += "=".repeat((4 - base64.length % 4) % 4)
+            val json = String(Base64.decode(base64, Base64.DEFAULT), Charsets.UTF_8)
+            val items = JSONArray(json)
             val episodes = mutableListOf<Episode>()
-            for (i in 0 until arr.length()) {
-                val sObj = arr.getJSONObject(i)
-                val sTitle = sObj.optString("title", "Сезон ${i + 1}")
-                val sNum = Regex("""\d+""").find(sTitle)?.value?.toIntOrNull() ?: (i + 1)
-                val folder = sObj.optJSONArray("folder") ?: continue
+            val movieChoices = mutableListOf<JSONObject>()
+            for (i in 0 until items.length()) {
+                val item = items.optJSONObject(i) ?: continue
+                val folder = item.optJSONArray("folder")
+                if (folder == null) {
+                    if (item.optString("data").isNotBlank()) movieChoices.add(item)
+                    continue
+                }
+                val seasonTitle = item.optString("title", "Сезон " + (i + 1))
+                val season = Regex("""[0-9]+""").find(seasonTitle)?.value?.toIntOrNull() ?: (i + 1)
                 for (j in 0 until folder.length()) {
-                    val epObj = folder.getJSONObject(j)
-                    val epTitle = epObj.optString("title", "Серия ${j + 1}")
-                    val epNum = Regex("""\d+""").find(epTitle)?.value?.toIntOrNull() ?: (j + 1)
-                    episodes.add(Episode(sNum, epNum, epTitle, fallbackStream))
+                    val episode = folder.optJSONObject(j) ?: continue
+                    val choices = episode.optJSONArray("folder")
+                    val voiceOptions = if (choices == null) listOf(episode) else
+                        (0 until choices.length()).mapNotNull { choices.optJSONObject(it) }
+                    val selected = selectDubbing(voiceOptions) ?: continue
+                    val stream = resolveCinemarFile(selected.optString("data"), referer)
+                    if (stream.isBlank()) continue
+                    val episodeTitle = episode.optString("title", "Серия " + (j + 1))
+                    val number = Regex("""[0-9]+""").find(episodeTitle)?.value?.toIntOrNull() ?: (j + 1)
+                    episodes.add(Episode(season, number, episodeTitle, stream))
                 }
             }
-            episodes
+            if (movieChoices.isNotEmpty()) {
+                val selected = selectDubbing(movieChoices)!!
+                val stream = resolveCinemarFile(selected.optString("data"), referer)
+                if (stream.isNotBlank()) episodes.add(0, Episode(1, 1, selected.optString("title", "Дубляж"), stream))
+            }
+            episodes to (episodes.firstOrNull()?.streamUrl ?: "")
         } catch (_: Exception) {
-            emptyList()
+            emptyList<Episode>() to ""
+        }
+    }
+
+    private fun selectDubbing(options: List<JSONObject>): JSONObject? =
+        options.filter { it.optString("data").isNotBlank() }
+            .maxByOrNull { dubbingScore(it.optString("title") + " " + it.optString("title2")) }
+
+    private fun resolveCinemarFile(data: String, referer: String): String {
+        if (data.isBlank()) return ""
+        return try {
+            val requestBody = org.json.JSONObject.quote(data)
+                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            val request = Request.Builder()
+                .url("https://cinemar.cc/api/playlist/load")
+                .post(requestBody)
+                .header("Origin", baseUrl)
+                .header("Referer", referer)
+                .header("Accept", "application/json, text/plain, */*")
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+                .build()
+            KinogoClient.http.newCall(request)
+                .apply { timeout().timeout(10, java.util.concurrent.TimeUnit.SECONDS) }
+                .execute().use { response ->
+                    if (!response.isSuccessful) return ""
+                    val result = JSONObject(response.body?.string().orEmpty())
+                    val file = result.optString("file")
+                    if (file.startsWith("https://v") && file.contains(".cinemap.cc/")) file else ""
+                }
+        } catch (_: Exception) {
+            ""
         }
     }
 
@@ -235,7 +232,7 @@ class MovieRepository {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .header("Referer", referer)
                 .build()
-            KinogoClient.http.newCall(req).execute().use { resp ->
+            KinogoClient.http.newCall(req).apply { timeout().timeout(8, java.util.concurrent.TimeUnit.SECONDS) }.execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string() ?: "" else ""
             }
         } catch (_: Exception) {
@@ -256,7 +253,7 @@ class MovieRepository {
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 .header("Referer", "$baseUrl/")
                 .build()
-            KinogoClient.http.newCall(req).execute().use { resp ->
+            KinogoClient.http.newCall(req).apply { timeout().timeout(8, java.util.concurrent.TimeUnit.SECONDS) }.execute().use { resp ->
                 if (resp.isSuccessful) resp.body?.string() ?: "" else ""
             }
         } catch (_: Exception) {
@@ -318,36 +315,64 @@ class MovieRepository {
         return list.distinctBy { it.id }
     }
 
-    private fun curatedFallback(query: String): List<Movie> {
-        val all = listOf(
-            Movie(
-                id = "m1",
-                title = "Стальной горизонт",
-                year = "2025",
-                rating = "4.8",
-                genre = "Фантастика • Боевик",
-                description = "Пилот орбитальной станции перехватывает таинственный сигнал из глубокого космоса.",
-                posterUrl = "https://images.unsplash.com/photo-1534447677768-be436bb09401?w=600&q=80",
-                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/TearsOfSteel.mp4"
-            ),
-            Movie(
-                id = "s1",
-                title = "Хроники Рифа",
-                year = "2025",
-                rating = "4.9",
-                genre = "Сериал • Триллер",
-                description = "Детективный сериал о закрытом прибрежном городе.",
-                posterUrl = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&q=80",
-                streamUrl = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-                isSeries = true,
-                seasonsCount = 1,
-                episodesCount = 2,
-                episodes = listOf(
-                    Episode(1, 1, "Серия 1: Ночной прилив", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4"),
-                    Episode(1, 2, "Серия 2: Сигнал маяка", "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4")
-                )
-            )
-        )
-        return if (query.isBlank()) all else all.filter { it.title.contains(query, ignoreCase = true) }
+    private val snapshot by lazy {
+        runCatching { JSONArray(assets.open("catalog.json").bufferedReader().use { it.readText() }) }
+            .getOrElse { JSONArray() }
+    }
+
+    private fun savedCatalog(category: String, query: String): List<Movie> {
+        val words = query.lowercase().replace('ё','е').split(Regex("""\s+"""))
+        return buildList {
+            for (i in 0 until snapshot.length()) {
+                val m = snapshot.optJSONObject(i) ?: continue
+                val page = m.optString("pageUrl")
+                if (!page.startsWith("$baseUrl/")) continue
+                val cats = m.optJSONArray("categories") ?: JSONArray()
+                if (query.isBlank() && category != "/" && (0 until cats.length()).none { cats.optString(it) == category }) continue
+                val text = listOf("title","year","genres").joinToString(" ") { m.optString(it) }.lowercase().replace('ё','е')
+                if (!words.all { it in text }) continue
+                add(Movie(m.optString("id"), m.optString("title"), m.optString("year"), m.optString("rating"),
+                    if (m.optBoolean("isSeries")) "Сериал" else "Фильм", m.optString("description"),
+                    m.optString("posterUrl"), pageUrl = page, isSeries = m.optBoolean("isSeries")))
+            }
+        }
     }
 }
+
+internal fun dubbingScore(raw: String): Int {
+    val title = raw.lowercase().replace('ё', 'е')
+    val normalized = title.replace(Regex("""[^a-zа-я0-9]+"""), " ").trim()
+    val adverts = listOf("dragon money", "dragonmoney", "казино", "casino", "реклама",
+        "1xbet", "melbet", "фонбет", "parimatch", "winline", "betting")
+    if (adverts.any { normalized.contains(it) }) return -1000
+    var score = 0
+    if (normalized.contains("профессиональн") || normalized.contains("professional") ||
+        normalized.contains("проф дубляж") || normalized.contains("проф озвучк")) score += 120
+    if (normalized.contains("многоголос") || normalized.contains("много голос") ||
+        normalized.contains("multivoice")) score += 100
+    if (normalized.contains("дубляж") || normalized.contains("дублирован")) score += 50
+    if (normalized.contains("одноголос") || normalized.contains("один голос") ||
+        normalized.contains("single voice")) score -= 220
+    if (normalized.contains("двухголос") || normalized.contains("два голоса") ||
+        normalized.contains("two voice")) score -= 70
+    if (normalized.contains("оригинал") || normalized.contains("original")) score -= 30
+    return score
+}
+
+
+internal fun selectPlayback(
+    html: String,
+    readPlayer: (String) -> Pair<List<Episode>, String>
+): Pair<List<Episode>, String> {
+    val urls = Regex("""(?:src|data-src|data-url)\s*=\s*["'](https://(?:api\.datavex\.ws|cinemar\.cc)/embed/[^"'\s]+)["']""", RegexOption.IGNORE_CASE)
+        .findAll(html).map { it.groupValues[1].replace("&amp;", "&") }.distinct().take(3)
+    for (url in urls) {
+        val (episodes, direct) = readPlayer(url)
+        val playable = episodes.filter { it.streamUrl.startsWith("https://") }
+        if (playable.isNotEmpty()) return playable to playable.first().streamUrl
+        if (direct.startsWith("https://")) return emptyList<Episode>() to direct
+    }
+    return emptyList<Episode>() to ""
+}
+
+

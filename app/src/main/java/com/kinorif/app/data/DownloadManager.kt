@@ -172,13 +172,14 @@ class DownloadManager(private val context: Context) {
     }
 
     private fun loadSaved(): List<DownloadedItem> {
-        val raw = prefs.getString("items", "[]") ?: "[]"
-        val arr = JSONArray(raw)
+        val arr = runCatching { JSONArray(prefs.getString("items", "[]") ?: "[]") }
+            .getOrElse { return emptyList() }
         val list = mutableListOf<DownloadedItem>()
         for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id").isBlank()) continue
             val path = o.optString("localPath")
-            if (File(path).exists()) {
+            if (path.isNotBlank() && File(path).isFile) {
                 list.add(
                     DownloadedItem(
                         id = o.optString("id"),

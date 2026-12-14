@@ -230,7 +230,8 @@ private fun FullscreenPlayerScreen(
     val player = remember {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-            .setDefaultRequestProperties(mapOf("Referer" to "https://kinogo-10.biz/"))
+            .setUserAgent("Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+            .setDefaultRequestProperties(mapOf("Referer" to if (Uri.parse(currentUrl).host?.endsWith(".cinemap.cc") == true) "https://cinemar.cc/" else "https://kinogo-10.biz/"))
         val mediaSourceFactory = DefaultMediaSourceFactory(context)
             .setDataSourceFactory(if (isLocal) DefaultDataSource.Factory(context) else httpFactory)
 
@@ -292,6 +293,7 @@ private fun FullscreenPlayerScreen(
     var seekFeedbackCount by remember { mutableIntStateOf(0) }
 
     fun saveWatchState() {
+        if (player.playerError != null || player.duration <= 0L) return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)
         WatchHistoryManager.saveProgress(
@@ -313,14 +315,40 @@ private fun FullscreenPlayerScreen(
         )
     }
 
+    var playbackFailed by remember { mutableStateOf(false) }
+    if (playbackFailed) {
+        AlertDialog(
+            onDismissRequest = onBack,
+            title = { Text("Не удалось запустить видео") },
+            text = { Text("Проверь подключение или попробуй ещё раз.") },
+            confirmButton = { TextButton(onClick = {
+                playbackFailed = false
+                player.prepare()
+                player.play()
+            }) { Text("Повторить") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = onBack) { Text("Назад") }
+                    if (!isLocal && isMoviePage(pageUrl)) TextButton(onClick = {
+                        openMoviePage(context, pageUrl)
+                    }) { Text("В браузере") }
+                }
+            }
+        )
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                playbackFailed = true
+            }
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (!playing) saveWatchState()
             }
         }
         player.addListener(listener)
+        playbackFailed = player.playerError != null
         onDispose {
             saveWatchState()
             player.removeListener(listener)
@@ -683,3 +711,19 @@ private fun formatTime(ms: Long): String {
     val sec = totalSec % 60
     return "%02d:%02d".format(min, sec)
 }
+
+internal fun isMoviePage(url: String) = Regex("""https://kinogo-10\.biz/\d+-[^/?#]+\.html""").matches(url)
+
+internal fun openMoviePage(context: Context, url: String) {
+    if (!isMoviePage(url)) return
+    try {
+        val options = Bundle().apply {
+            putBinder("android.support.customtabs.extra.SESSION", null)
+            putInt("android.support.customtabs.extra.TOOLBAR_COLOR", 0xff101014.toInt())
+        }
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).putExtras(options))
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, "Браузер не найден", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+

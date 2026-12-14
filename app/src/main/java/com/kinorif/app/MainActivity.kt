@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
         WatchHistoryManager.init(applicationContext)
         val authManager = AuthManager(applicationContext)
         val downloadManager = DownloadManager(applicationContext)
-        val repository = MovieRepository()
+        val repository = MovieRepository(assets)
 
         setContent {
             KinoRifTheme {
