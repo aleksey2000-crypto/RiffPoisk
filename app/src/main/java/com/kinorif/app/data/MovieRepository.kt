@@ -188,8 +188,9 @@ class MovieRepository(private val assets: AssetManager) {
                 .execute().use { response ->
                     if (!response.isSuccessful) return ""
                     val result = JSONObject(response.body?.string().orEmpty())
-                    val file = result.optString("file")
-                    if (file.startsWith("https://v") && file.contains(".cinemap.cc/")) file else ""
+                    val file = result.optString("file").trim()
+                    val host = runCatching { java.net.URI(file).host.orEmpty().lowercase() }.getOrDefault("")
+                    if (file.startsWith("https://") && (host == "cinemap.cc" || host.endsWith(".cinemap.cc"))) file else ""
                 }
         } catch (_: Exception) {
             ""
