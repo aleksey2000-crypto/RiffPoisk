@@ -346,16 +346,22 @@ internal fun dubbingScore(raw: String): Int {
         "1xbet", "melbet", "фонбет", "parimatch", "winline", "betting")
     if (adverts.any { normalized.contains(it) }) return -1000
     var score = 0
+    if (normalized.contains("мосфильм") || normalized.contains("mosfilm")) score += 500
+    if (normalized.contains("дубляж") || normalized.contains("дублирован")) score += 300
     if (normalized.contains("профессиональн") || normalized.contains("professional") ||
         normalized.contains("проф дубляж") || normalized.contains("проф озвучк")) score += 120
     if (normalized.contains("многоголос") || normalized.contains("много голос") ||
         normalized.contains("multivoice")) score += 100
-    if (normalized.contains("дубляж") || normalized.contains("дублирован")) score += 50
     if (normalized.contains("одноголос") || normalized.contains("один голос") ||
         normalized.contains("single voice")) score -= 220
     if (normalized.contains("двухголос") || normalized.contains("два голоса") ||
         normalized.contains("two voice")) score -= 70
     if (normalized.contains("оригинал") || normalized.contains("original")) score -= 30
+    if ((Regex("""/flags/(?!ru\.)""").containsMatchIn(title) ||
+            Regex("""украин|қазақ|казах|португал|француз|немецк|английск|испанск|турецк|итальян|японск|китайск|\benglish\b|\bfrench\b|\bgerman\b|\bspanish\b|\bukrainian\b""")
+                .containsMatchIn("$title $normalized")) &&
+        !normalized.contains("русск") && !normalized.contains("мосфильм")
+    ) score -= 600
     return score
 }
 

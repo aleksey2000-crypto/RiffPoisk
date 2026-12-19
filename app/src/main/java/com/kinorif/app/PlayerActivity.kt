@@ -44,6 +44,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.kinorif.app.data.AuthManager
 import com.kinorif.app.data.Episode
 import com.kinorif.app.data.WatchHistoryItem
 import com.kinorif.app.data.WatchHistoryManager
@@ -107,6 +108,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!AuthManager.isSubscriptionCurrentlyActive(applicationContext)) {
+            finish()
+            return
+        }
         WatchHistoryManager.init(applicationContext)
         enableImmersiveFullscreen()
 
@@ -247,6 +252,20 @@ private fun FullscreenPlayerScreen(
                 }
                 playWhenReady = true
             }
+    }
+
+    LaunchedEffect(Unit) {
+        val auth = AuthManager(context)
+        while (true) {
+            val st = auth.checkSubscription(force = true)
+            if (!st.active) {
+                player.pause()
+                player.stop()
+                onBack()
+                return@LaunchedEffect
+            }
+            delay(180_000L)
+        }
     }
 
     fun switchEpisode(newSeason: Int, newEpisode: Int) {

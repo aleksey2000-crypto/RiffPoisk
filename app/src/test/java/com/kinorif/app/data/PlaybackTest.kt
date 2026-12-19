@@ -30,6 +30,8 @@ class PlaybackTest {
     }
 
     @Test fun dubbingAvoidsCasinoAndPrefersProfessionalTracks() {
+        assertTrue(dubbingScore("Дубляж (Мосфильм)") > dubbingScore("Дубляж (Пифагор)"))
+        assertTrue(dubbingScore("Дубляж (Пифагор)") > dubbingScore("Профессиональный многоголосый"))
         assertTrue(dubbingScore("Профессиональный многоголосый дубляж") >
             dubbingScore("Дубляж"))
         assertTrue(dubbingScore("Дубляж") > dubbingScore("Дубляж (Dragon Money Studio)"))

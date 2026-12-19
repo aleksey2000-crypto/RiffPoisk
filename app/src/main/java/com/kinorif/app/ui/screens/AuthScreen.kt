@@ -56,6 +56,7 @@ fun AuthScreen(
     var captchaText by remember { mutableStateOf("") }
 
     var generatedCodeHint by remember { mutableStateOf<String?>(null) }
+    var tgLoginCode by remember { mutableStateOf("") }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -368,6 +369,38 @@ fun AuthScreen(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium
                     )
+                }
+
+                HorizontalDivider(color = KinoColors.BorderSubtle, modifier = Modifier.padding(vertical = 6.dp))
+                Text(
+                    "Уже привязан к Telegram? Введи 8-значный код из @Rifflrc_bot:",
+                    color = KinoColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = tgLoginCode,
+                    onValueChange = { tgLoginCode = it.filter(Char::isDigit).take(8); errorText = null },
+                    label = { Text("8-значный код из Telegram") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            isLoading = true
+                            errorText = null
+                            val res = authManager.loginWithTelegramCode(tgLoginCode)
+                            isLoading = false
+                            if (res.success) onAuthenticated() else errorText = res.message
+                        }
+                    },
+                    enabled = !isLoading && tgLoginCode.length == 8,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("Войти по коду из Telegram", color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

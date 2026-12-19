@@ -1,5 +1,7 @@
 package com.kinorif.app
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,6 +19,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -68,10 +75,37 @@ class MainActivity : ComponentActivity() {
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 var isLoggedIn by remember { mutableStateOf(authManager.isLoggedIn()) }
+                var subscriptionChecked by remember { mutableStateOf(false) }
+                var subscriptionActive by remember { mutableStateOf(false) }
+                var subscriptionMessage by remember { mutableStateOf("") }
                 var showSplash by remember { mutableStateOf(true) }
                 var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
                 var updateProgress by remember { mutableIntStateOf(-1) }
                 var updateError by remember { mutableStateOf<String?>(null) }
+
+                LaunchedEffect(isLoggedIn) {
+                    if (!isLoggedIn) {
+                        AuthManager.clearSubscriptionState()
+                        subscriptionActive = false
+                        subscriptionChecked = true
+                        subscriptionMessage = ""
+                        return@LaunchedEffect
+                    }
+                    subscriptionChecked = false
+                    while (isLoggedIn) {
+                        val status = authManager.checkSubscription(force = true)
+                        if (!status.signedIn) {
+                            isLoggedIn = false
+                            subscriptionActive = false
+                            subscriptionChecked = true
+                            return@LaunchedEffect
+                        }
+                        subscriptionActive = status.active
+                        subscriptionMessage = status.message
+                        subscriptionChecked = true
+                        delay(180_000L)
+                    }
+                }
 
                 // Check before showing either the sign-in screen or the catalog.
                 LaunchedEffect(showSplash) {
@@ -79,18 +113,82 @@ class MainActivity : ComponentActivity() {
                 }
 
                 Box(modifier = Modifier.fillMaxSize().background(KinoColors.Background)) {
-                    if (!isLoggedIn) {
-                        AuthScreen(
-                            authManager = authManager,
-                            onAuthenticated = { isLoggedIn = true }
-                        )
-                    } else {
-                        MainScreen(
-                            authManager = authManager,
-                            downloadManager = downloadManager,
-                            repository = repository,
-                            onLogout = { isLoggedIn = false }
-                        )
+                    when {
+                        !isLoggedIn -> {
+                            AuthScreen(
+                                authManager = authManager,
+                                onAuthenticated = { isLoggedIn = true }
+                            )
+                        }
+                        !subscriptionChecked -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize().background(KinoColors.Background),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CircularProgressIndicator(color = KinoColors.Accent)
+                                Spacer(Modifier.height(14.dp))
+                                Text("Проверяем подписку Riff…", color = KinoColors.TextSecondary, fontSize = 14.sp)
+                            }
+                        }
+                        !subscriptionActive -> {
+                            Column(
+                                modifier = Modifier.fillMaxSize().background(KinoColors.Background).padding(28.dp),
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                KinoRifLogo(iconSize = 62.dp, showSubtitle = false)
+                                Spacer(Modifier.height(20.dp))
+                                Text("Подписка Riff не активна", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    subscriptionMessage.ifBlank { "Оформи или продли доступ в @Rifflrc_bot, чтобы смотреть фильмы и сериалы." },
+                                    color = KinoColors.TextSecondary,
+                                    fontSize = 14.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(Modifier.height(24.dp))
+                                Button(
+                                    onClick = {
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/Rifflrc_bot"))) }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = KinoColors.Accent)
+                                ) {
+                                    Text("Открыть @Rifflrc_bot", fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val st = authManager.checkSubscription(force = true)
+                                            if (!st.signedIn) isLoggedIn = false
+                                            else {
+                                                subscriptionActive = st.active
+                                                subscriptionMessage = st.message
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("Проверить снова", color = Color.White)
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                TextButton(onClick = { authManager.logout(); isLoggedIn = false }) {
+                                    Text("Выйти", color = KinoColors.TextSecondary)
+                                }
+                            }
+                        }
+                        else -> {
+                            MainScreen(
+                                authManager = authManager,
+                                downloadManager = downloadManager,
+                                repository = repository,
+                                onLogout = { isLoggedIn = false }
+                            )
+                        }
                     }
 
                     // "Вжух" launch splash animation
