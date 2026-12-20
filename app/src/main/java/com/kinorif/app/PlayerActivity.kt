@@ -235,6 +235,7 @@ private fun FullscreenPlayerScreen(
     }
     var loadingEpisode by remember { mutableStateOf(false) }
     var playbackFailed by remember { mutableStateOf(false) }
+    var switchingEpisode by remember { mutableStateOf(false) }
     var selectedQuality by remember { mutableStateOf(initialQuality) }
 
     var showSeasonMenu by remember { mutableStateOf(false) }
@@ -277,12 +278,13 @@ private fun FullscreenPlayerScreen(
         }
     }
 
-    fun switchEpisode(newSeason: Int, newEpisode: Int) {
+    fun switchEpisode(newSeason: Int, newEpisode: Int, automatic: Boolean = false) {
+        switchingEpisode = true
         currentSeason = newSeason
         currentEpisode = newEpisode
         val selectedEpisode = episodes.firstOrNull { it.season == newSeason && it.number == newEpisode }
         val epStream = selectedEpisode?.streamUrl
-        if (!epStream.isNullOrBlank() && epStream != currentUrl) {
+        if (!epStream.isNullOrBlank() && (automatic || epStream != currentUrl)) {
             currentUrl = epStream
             val uri = if (isLocal) Uri.fromFile(File(epStream)) else Uri.parse(epStream)
             player.setMediaItem(MediaItem.fromUri(uri))
@@ -303,11 +305,18 @@ private fun FullscreenPlayerScreen(
                     player.seekTo(0L)
                     player.playWhenReady = true
                 } else {
+                    switchingEpisode = false
                     playbackFailed = true
                 }
             }
         } else {
+            switchingEpisode = false
+            if (automatic) {
+                playbackFailed = true
+                return
+            }
             player.seekTo(0L)
+            player.playWhenReady = true
         }
     }
 
@@ -403,14 +412,25 @@ private fun FullscreenPlayerScreen(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) saveWatchState()
+                if (playbackState == Player.STATE_READY) switchingEpisode = false
+                if (playbackState == Player.STATE_ENDED && !switchingEpisode) {
+                    val next = if (isSeries && !isLocal) episodes
+                        .filter { it.season > currentSeason || (it.season == currentSeason && it.number > currentEpisode) }
+                        .minWithOrNull(compareBy<Episode>({ it.season }, { it.number }))
+                    else null
+                    saveWatchState()
+                    if (next != null) switchEpisode(next.season, next.number, automatic = true)
+                }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                switchingEpisode = false
+                loadingEpisode = false
                 playbackFailed = true
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                if (!playing) saveWatchState()
+                if (playing) switchingEpisode = false
+                else if (!switchingEpisode) saveWatchState()
             }
         }
         player.addListener(listener)
