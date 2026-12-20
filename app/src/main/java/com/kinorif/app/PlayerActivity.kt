@@ -6,6 +6,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import com.kinorif.app.data.Movie
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
@@ -52,6 +55,7 @@ import com.kinorif.app.data.WatchHistoryManager
 import com.kinorif.app.ui.theme.KinoColors
 import com.kinorif.app.ui.theme.KinoRifTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.io.File
@@ -278,7 +282,18 @@ private fun FullscreenPlayerScreen(
         }
     }
 
+    val activity = context as ComponentActivity
+    var stopped by remember { mutableStateOf(false) }
+    var resumePlayback by remember { mutableStateOf(false) }
+    var retryUsed by remember { mutableStateOf(false) }
+    var retryJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun playWhenVisible() {
+        if (stopped) resumePlayback = true else player.play()
+    }
+
     fun switchEpisode(newSeason: Int, newEpisode: Int, automatic: Boolean = false) {
+        retryJob?.cancel()
+        retryUsed = false
         switchingEpisode = true
         currentSeason = newSeason
         currentEpisode = newEpisode
@@ -290,7 +305,7 @@ private fun FullscreenPlayerScreen(
             player.setMediaItem(MediaItem.fromUri(uri))
             player.prepare()
             player.seekTo(0L)
-            player.playWhenReady = true
+            playWhenVisible()
         } else if (selectedEpisode?.sourceData?.isNotBlank() == true && epStream.isNullOrBlank()) {
             player.pause()
             loadingEpisode = true
@@ -303,9 +318,8 @@ private fun FullscreenPlayerScreen(
                     player.setMediaItem(MediaItem.fromUri(resolved))
                     player.prepare()
                     player.seekTo(0L)
-                    player.playWhenReady = true
+                    playWhenVisible()
                 } else {
-                    switchingEpisode = false
                     playbackFailed = true
                 }
             }
@@ -316,7 +330,7 @@ private fun FullscreenPlayerScreen(
                 return
             }
             player.seekTo(0L)
-            player.playWhenReady = true
+            playWhenVisible()
         }
     }
 
@@ -349,7 +363,7 @@ private fun FullscreenPlayerScreen(
 
     var lastSaved by remember(player) { mutableStateOf("") }
     fun saveWatchState() {
-        if (player.playerError != null || player.duration <= 0L) return
+        if (switchingEpisode || loadingEpisode || player.playerError != null || player.duration <= 0L) return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)
         val ended = player.playbackState == Player.STATE_ENDED
@@ -389,6 +403,42 @@ private fun FullscreenPlayerScreen(
         )
     }
 
+    fun recoverStream(manual: Boolean = false) {
+        if (stopped || retryJob?.isActive == true) return
+        if (!manual && (retryUsed || isLocal)) {
+            playbackFailed = true
+            return
+        }
+        retryUsed = true
+        playbackFailed = false
+        val season = currentSeason
+        val number = currentEpisode
+        val position = if (switchingEpisode) 0L else player.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = manual || resumePlayback || player.playWhenReady || switchingEpisode
+        retryJob = scope.launch {
+            if (!manual) delay(800)
+            val fresh = if (!isLocal && pageUrl.isNotBlank()) runCatching {
+                val movie = Movie(id, title, "", "", "", "", posterUrl, pageUrl, isSeries = isSeries)
+                val result = repository.resolveStreamUrl(movie, season, number)
+                if (isSeries) result.episodes.firstOrNull {
+                    it.season == season && it.number == number
+                }?.streamUrl else result.streamUrl
+            }.getOrNull() else null
+            if (!isActive) return@launch
+            if (!fresh.isNullOrBlank()) {
+                currentUrl = fresh
+                player.setMediaItem(MediaItem.fromUri(fresh), position)
+            } else if (switchingEpisode && player.playerError == null) {
+                playbackFailed = true
+                return@launch
+            } else {
+                player.seekTo(position)
+            }
+            player.prepare()
+            if (shouldPlay) playWhenVisible()
+        }
+    }
+
     if (loadingEpisode) {
         Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
             CircularProgressIndicator(color = Color.White)
@@ -400,9 +450,7 @@ private fun FullscreenPlayerScreen(
             title = { Text("Не удалось запустить видео") },
             text = { Text("Проверь подключение или попробуй ещё раз.") },
             confirmButton = { TextButton(onClick = {
-                playbackFailed = false
-                player.prepare()
-                player.play()
+                recoverStream(manual = true)
             }) { Text("Повторить") } },
             dismissButton = {
                 Row {
@@ -429,9 +477,8 @@ private fun FullscreenPlayerScreen(
                 }
             }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                switchingEpisode = false
                 loadingEpisode = false
-                playbackFailed = true
+                recoverStream()
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -440,11 +487,37 @@ private fun FullscreenPlayerScreen(
             }
         }
         player.addListener(listener)
-        playbackFailed = player.playerError != null
+        val observer = object : DefaultLifecycleObserver {
+            override fun onStop(owner: LifecycleOwner) {
+                stopped = true
+                resumePlayback = player.playWhenReady || switchingEpisode
+                player.pause()
+                saveWatchState()
+            }
+            override fun onResume(owner: LifecycleOwner) {
+                stopped = false
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (!playbackFailed && !loadingEpisode && retryJob?.isActive != true) {
+                    if (player.playerError != null) recoverStream()
+                    else if (resumePlayback) player.play()
+                }
+                resumePlayback = false
+            }
+        }
+        activity.lifecycle.addObserver(observer)
         onDispose {
+            activity.lifecycle.removeObserver(observer)
+            retryJob?.cancel()
             saveWatchState()
             player.removeListener(listener)
             player.release()
+        }
+    }
+
+    LaunchedEffect(isPlaying, retryUsed, currentUrl) {
+        if (isPlaying && retryUsed) {
+            delay(15_000)
+            if (player.isPlaying) retryUsed = false
         }
     }
 
@@ -484,6 +557,7 @@ private fun FullscreenPlayerScreen(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    keepScreenOn = true
                     this.player = player
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM

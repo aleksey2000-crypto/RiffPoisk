@@ -22,10 +22,19 @@ class PlaybackTest {
         assertEquals(stream, result.second)
     }
 
-    @Test fun emptyEpisodesIgnored() {
+    @Test fun unresolvedEpisodeMetadataIsKeptAlongsidePlayableEpisode() {
         val episode = Episode(1, 2, "Second", stream)
-        val result = selectPlayback(frame) { listOf(episode.copy(streamUrl = ""), episode) to "" }
-        assertEquals(listOf(episode), result.first)
+        val unresolved = episode.copy(number = 1, streamUrl = "", sourceData = "encoded")
+        val result = selectPlayback(frame) { listOf(unresolved, episode) to "" }
+        assertEquals(listOf(unresolved, episode), result.first)
+        assertEquals(stream, result.second)
+    }
+
+    @Test fun retainsAllEpisodesWhenOnlyCurrentEpisodeHasResolvedStream() {
+        val current = Episode(1, 1, "Серия 1", stream, "current")
+        val laterSeason = Episode(2, 1, "Серия 1", "", "next-season-data")
+        val result = selectPlayback(frame) { listOf(current, laterSeason) to stream }
+        assertEquals(listOf(current, laterSeason), result.first)
         assertEquals(stream, result.second)
     }
 

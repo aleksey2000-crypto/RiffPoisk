@@ -390,7 +390,7 @@ internal fun selectPlayback(
     for (url in urls) {
         val (episodes, direct) = readPlayer(url)
         val playable = episodes.filter { it.streamUrl.startsWith("https://") }
-        if (playable.isNotEmpty()) return playable to playable.first().streamUrl
+        if (playable.isNotEmpty()) return episodes to playable.first().streamUrl
         if (direct.startsWith("https://")) return emptyList<Episode>() to direct
     }
     return emptyList<Episode>() to ""
