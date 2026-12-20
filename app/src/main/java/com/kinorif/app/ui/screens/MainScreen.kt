@@ -101,8 +101,14 @@ fun MainScreen(
     suspend fun resolve(movie: Movie): Movie? {
         if (resolvingId != null) return null
         resolvingId = movie.id
-        val resolved = try { repository.resolveStreamUrl(movie) } finally { resolvingId = null }
-        if (resolved.streamUrl.isBlank()) {
+        val resolved = try {
+            repository.resolveStreamUrl(movie)
+        } catch (_: Exception) {
+            null
+        } finally {
+            resolvingId = null
+        }
+        if (resolved == null || resolved.streamUrl.isBlank()) {
             unavailable = movie
             return null
         }

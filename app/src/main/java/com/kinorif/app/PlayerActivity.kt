@@ -108,10 +108,6 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!AuthManager.isSubscriptionCurrentlyActive(applicationContext)) {
-            finish()
-            return
-        }
         WatchHistoryManager.init(applicationContext)
         enableImmersiveFullscreen()
 
