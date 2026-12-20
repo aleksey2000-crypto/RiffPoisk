@@ -98,11 +98,11 @@ fun MainScreen(
         isLoading = false
     }
 
-    suspend fun resolve(movie: Movie): Movie? {
+    suspend fun resolve(movie: Movie, season: Int = 1, episode: Int = 1): Movie? {
         if (resolvingId != null) return null
         resolvingId = movie.id
         val resolved = try {
-            repository.resolveStreamUrl(movie)
+            repository.resolveStreamUrl(movie, season, episode)
         } catch (_: Exception) {
             null
         } finally {
@@ -115,9 +115,27 @@ fun MainScreen(
         return resolved
     }
 
-    fun playMovie(movie: Movie) {
+    fun playMovie(movie: Movie, resume: WatchHistoryItem? = null) {
         scope.launch {
-            val resolved = resolve(movie) ?: return@launch
+            val savedStream = resume?.streamUrl?.takeIf { it.isNotBlank() }
+            if (savedStream != null) {
+                detailMovie = null
+                PlayerActivity.launch(
+                    context = context,
+                    id = resume.id,
+                    urlOrPath = savedStream,
+                    title = resume.title,
+                    posterUrl = resume.posterUrl,
+                    pageUrl = resume.pageUrl,
+                    isSeries = resume.isSeries,
+                    episodesJson = resume.episodesJson,
+                    season = resume.season,
+                    episode = resume.episode,
+                    startPositionMs = resume.positionMs
+                )
+                return@launch
+            }
+            val resolved = resolve(movie, resume?.season ?: 1, resume?.episode ?: 1) ?: return@launch
             detailMovie = null
             val saved = WatchHistoryManager.getProgress(resolved.id) ?: WatchHistoryManager.history.value.find { it.pageUrl.isNotBlank() && it.pageUrl == movie.pageUrl }
             val epsJson = org.json.JSONArray().apply {
@@ -127,6 +145,7 @@ fun MainScreen(
                         put("number", ep.number)
                         put("title", ep.title)
                         put("streamUrl", ep.streamUrl)
+                        put("sourceData", ep.sourceData)
                     })
                 }
             }.toString()
@@ -142,9 +161,9 @@ fun MainScreen(
                 seasonsCount = resolved.seasonsCount,
                 episodesCount = resolved.episodesCount,
                 episodesJson = epsJson,
-                season = saved?.season ?: 1,
-                episode = saved?.episode ?: 1,
-                startPositionMs = saved?.positionMs ?: 0L
+                season = resume?.season ?: saved?.season ?: 1,
+                episode = resume?.episode ?: saved?.episode ?: 1,
+                startPositionMs = resume?.positionMs ?: saved?.positionMs ?: 0L
             )
         }
     }
@@ -256,7 +275,7 @@ fun MainScreen(
                                     episode = item.episode, startPositionMs = item.positionMs)
                             } else {
                                 playMovie(Movie(item.id, item.title, "", "", "", "", item.posterUrl,
-                                    pageUrl = item.pageUrl, isSeries = item.isSeries))
+                                    pageUrl = item.pageUrl, isSeries = item.isSeries), item)
                             }
                         },
                         onOpenDetail = { detailMovie = it },
@@ -605,7 +624,7 @@ private fun FeedTab(
                                             .height(132.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .background(KinoColors.Surface)
-                                            .clickable { onResume(item) }
+                                            .clickable(enabled = resolvingId != item.id) { onResume(item) }
                                     ) {
                                         AsyncImage(
                                             model = ImageRequest.Builder(context).data(item.posterUrl).crossfade(true).build(),
@@ -672,6 +691,18 @@ private fun FeedTab(
                                                 .height(3.dp)
                                                 .background(KinoColors.Accent)
                                         )
+                                        if (resolvingId == item.id) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize().background(Color(0x99000000)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                                                    Spacer(Modifier.height(8.dp))
+                                                    Text("Запускаем серию…", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

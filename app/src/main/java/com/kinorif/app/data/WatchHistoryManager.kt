@@ -81,8 +81,8 @@ object WatchHistoryManager {
                     val url=o.getString("pageUrl")
                     val old=before.find { it.pageUrl==url }
                     merged.add(WatchHistoryItem(old?.id ?: o.getString("id"),o.getString("title"),o.optString("posterUrl"),
-                        "",url,o.getLong("position")*1000,o.getLong("duration")*1000,o.optBoolean("isSeries"),
-                        o.getInt("season")+1,o.getInt("episode")+1,"[]",false,o.getLong("updatedAt")))
+                        old?.streamUrl.orEmpty(),url,o.getLong("position")*1000,o.getLong("duration")*1000,o.optBoolean("isSeries"),
+                        o.getInt("season")+1,o.getInt("episode")+1,old?.episodesJson ?: "[]",false,o.getLong("updatedAt")))
                 }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     if(auth.appToken()==token && user==owner && before==_history.value){

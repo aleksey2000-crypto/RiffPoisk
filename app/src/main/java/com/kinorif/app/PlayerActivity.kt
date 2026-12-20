@@ -51,6 +51,7 @@ import com.kinorif.app.data.WatchHistoryManager
 import com.kinorif.app.ui.theme.KinoColors
 import com.kinorif.app.ui.theme.KinoRifTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import java.io.File
 
@@ -161,7 +162,8 @@ class PlayerActivity : ComponentActivity() {
                         season = o.optInt("season", 1),
                         number = o.optInt("number", 1),
                         title = o.optString("title", "Серия"),
-                        streamUrl = o.optString("streamUrl", "")
+                        streamUrl = o.optString("streamUrl", ""),
+                        sourceData = o.optString("sourceData", "")
                     )
                 )
             }
@@ -200,6 +202,8 @@ private fun FullscreenPlayerScreen(
     onBack: () -> Unit
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val repository = remember { com.kinorif.app.data.MovieRepository(context.assets) }
     val initialQuality by WatchHistoryManager.preferredQuality.collectAsState()
 
     val availableSeasons = remember(episodes, seasonsCount) {
@@ -222,6 +226,8 @@ private fun FullscreenPlayerScreen(
                 ?.takeIf { it.isNotBlank() } ?: urlOrPath
         )
     }
+    var loadingEpisode by remember { mutableStateOf(false) }
+    var playbackFailed by remember { mutableStateOf(false) }
     var selectedQuality by remember { mutableStateOf(initialQuality) }
 
     var showSeasonMenu by remember { mutableStateOf(false) }
@@ -267,7 +273,8 @@ private fun FullscreenPlayerScreen(
     fun switchEpisode(newSeason: Int, newEpisode: Int) {
         currentSeason = newSeason
         currentEpisode = newEpisode
-        val epStream = episodes.firstOrNull { it.season == newSeason && it.number == newEpisode }?.streamUrl
+        val selectedEpisode = episodes.firstOrNull { it.season == newSeason && it.number == newEpisode }
+        val epStream = selectedEpisode?.streamUrl
         if (!epStream.isNullOrBlank() && epStream != currentUrl) {
             currentUrl = epStream
             val uri = if (isLocal) Uri.fromFile(File(epStream)) else Uri.parse(epStream)
@@ -275,6 +282,23 @@ private fun FullscreenPlayerScreen(
             player.prepare()
             player.seekTo(0L)
             player.playWhenReady = true
+        } else if (selectedEpisode?.sourceData?.isNotBlank() == true && epStream.isNullOrBlank()) {
+            player.pause()
+            loadingEpisode = true
+            scope.launch {
+                val resolved = runCatching { repository.resolveEpisodeStream(selectedEpisode.sourceData, pageUrl) }
+                    .getOrDefault("")
+                loadingEpisode = false
+                if (resolved.isNotBlank()) {
+                    currentUrl = resolved
+                    player.setMediaItem(MediaItem.fromUri(resolved))
+                    player.prepare()
+                    player.seekTo(0L)
+                    player.playWhenReady = true
+                } else {
+                    playbackFailed = true
+                }
+            }
         } else {
             player.seekTo(0L)
         }
@@ -343,7 +367,11 @@ private fun FullscreenPlayerScreen(
         )
     }
 
-    var playbackFailed by remember { mutableStateOf(false) }
+    if (loadingEpisode) {
+        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color.White)
+        }
+    }
     if (playbackFailed) {
         AlertDialog(
             onDismissRequest = onBack,

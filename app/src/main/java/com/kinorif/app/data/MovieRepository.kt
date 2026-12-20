@@ -29,7 +29,7 @@ class MovieRepository(private val assets: AssetManager) {
             savedCatalog(categoryPath, query)
         }
 
-    suspend fun resolveStreamUrl(movie: Movie): Movie = withContext(Dispatchers.IO) {
+    suspend fun resolveStreamUrl(movie: Movie, preferredSeason: Int = 1, preferredEpisode: Int = 1): Movie = withContext(Dispatchers.IO) {
         if (movie.streamUrl.isNotBlank() && movie.pageUrl.isBlank()) return@withContext movie
         if (movie.pageUrl.isBlank()) return@withContext movie
 
@@ -49,7 +49,7 @@ class MovieRepository(private val assets: AssetManager) {
             if (url.contains("api.datavex.ws")) {
                 parseDatavexEmbed(url, movie.pageUrl)
             } else {
-                parseCinemarEmbed(url, movie.pageUrl)
+                parseCinemarEmbed(url, movie.pageUrl, preferredSeason, preferredEpisode)
             }
         }
         val resolvedStream = selection.second
@@ -70,6 +70,10 @@ class MovieRepository(private val assets: AssetManager) {
             episodesCount = realEpisodes,
             episodes = parsedEpisodes
         )
+    }
+
+    suspend fun resolveEpisodeStream(data: String, referer: String): String = withContext(Dispatchers.IO) {
+        resolveCinemarFile(data, referer)
     }
 
     private fun parseDatavexEmbed(embedUrl: String, referer: String): Pair<List<Episode>, String> {
@@ -112,7 +116,12 @@ class MovieRepository(private val assets: AssetManager) {
         }
     }
 
-    private fun parseCinemarEmbed(embedUrl: String, referer: String): Pair<List<Episode>, String> {
+    private fun parseCinemarEmbed(
+        embedUrl: String,
+        referer: String,
+        preferredSeason: Int,
+        preferredEpisode: Int
+    ): Pair<List<Episode>, String> {
         return try {
             val body = fetchPage(embedUrl, referer)
             val encoded = Regex(""""file"\s*:\s*"(#2[^"]+)"""").find(body)?.groupValues?.get(1)
@@ -148,19 +157,24 @@ class MovieRepository(private val assets: AssetManager) {
                     val voiceOptions = if (choices == null) listOf(episode) else
                         (0 until choices.length()).mapNotNull { choices.optJSONObject(it) }
                     val selected = selectDubbing(voiceOptions) ?: continue
-                    val stream = resolveCinemarFile(selected.optString("data"), referer)
-                    if (stream.isBlank()) continue
                     val episodeTitle = episode.optString("title", "Серия " + (j + 1))
                     val number = Regex("""[0-9]+""").find(episodeTitle)?.value?.toIntOrNull() ?: (j + 1)
-                    episodes.add(Episode(season, number, episodeTitle, stream))
+                    episodes.add(Episode(season, number, episodeTitle, "", selected.optString("data")))
                 }
             }
             if (movieChoices.isNotEmpty()) {
                 val selected = selectDubbing(movieChoices)!!
                 val stream = resolveCinemarFile(selected.optString("data"), referer)
-                if (stream.isNotBlank()) episodes.add(0, Episode(1, 1, selected.optString("title", "Дубляж"), stream))
+                if (stream.isNotBlank()) episodes.add(0, Episode(1, 1, selected.optString("title", "Дубляж"), stream, selected.optString("data")))
             }
-            episodes to (episodes.firstOrNull()?.streamUrl ?: "")
+            val targetIndex = episodes.indexOfFirst { it.season == preferredSeason && it.number == preferredEpisode }
+                .takeIf { it >= 0 } ?: episodes.indexOfFirst { it.sourceData.isNotBlank() }
+            if (targetIndex < 0) return emptyList<Episode>() to ""
+            val target = episodes[targetIndex]
+            val stream = if (target.streamUrl.isNotBlank()) target.streamUrl else resolveCinemarFile(target.sourceData, referer)
+            if (stream.isBlank()) return emptyList<Episode>() to ""
+            episodes[targetIndex] = target.copy(streamUrl = stream)
+            episodes to stream
         } catch (_: Exception) {
             emptyList<Episode>() to ""
         }

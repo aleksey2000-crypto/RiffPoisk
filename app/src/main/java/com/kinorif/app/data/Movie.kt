@@ -4,7 +4,8 @@ data class Episode(
     val season: Int,
     val number: Int,
     val title: String,
-    val streamUrl: String
+    val streamUrl: String,
+    val sourceData: String = ""
 )
 
 data class Movie(
