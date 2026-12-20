@@ -59,8 +59,23 @@ import com.kinorif.app.ui.theme.KinoColors
 import com.kinorif.app.ui.theme.KinoRifTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.lifecycle.lifecycleScope
 
 class MainActivity : ComponentActivity() {
+    private var historyJob: kotlinx.coroutines.Job? = null
+    override fun onStart() {
+        super.onStart()
+        historyJob = lifecycleScope.launch {
+            while (true) {
+                WatchHistoryManager.sync()
+                kotlinx.coroutines.delay(15000)
+            }
+        }
+    }
+    override fun onStop() {
+        historyJob?.cancel()
+        super.onStop()
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 

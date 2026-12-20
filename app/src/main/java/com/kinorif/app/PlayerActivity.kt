@@ -311,10 +311,23 @@ private fun FullscreenPlayerScreen(
     var seekFeedbackDirection by remember { mutableIntStateOf(0) }
     var seekFeedbackCount by remember { mutableIntStateOf(0) }
 
+    var lastSaved by remember(player) { mutableStateOf("") }
     fun saveWatchState() {
         if (player.playerError != null || player.duration <= 0L) return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)
+        val ended = player.playbackState == Player.STATE_ENDED
+        val key = "$currentSeason/$currentEpisode/$pos/$ended"
+        if (lastSaved == key) return
+        lastSaved = key
+        if (ended && !isLocal) {
+            val next = episodes.filter { it.season > currentSeason || (it.season == currentSeason && it.number > currentEpisode) }
+                .sortedWith(compareBy({ it.season }, { it.number })).firstOrNull()
+            if (next == null) WatchHistoryManager.removeItem(id)
+            else WatchHistoryManager.saveProgress(WatchHistoryItem(id,title,posterUrl,"",pageUrl,0L,0L,true,
+                next.season,next.number,episodesJson,false,System.currentTimeMillis()))
+            return
+        }
         WatchHistoryManager.saveProgress(
             WatchHistoryItem(
                 id = id,
@@ -358,6 +371,9 @@ private fun FullscreenPlayerScreen(
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) saveWatchState()
+            }
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 playbackFailed = true
             }

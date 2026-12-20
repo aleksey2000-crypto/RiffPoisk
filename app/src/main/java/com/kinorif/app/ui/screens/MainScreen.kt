@@ -113,7 +113,7 @@ fun MainScreen(
         scope.launch {
             val resolved = resolve(movie) ?: return@launch
             detailMovie = null
-            val saved = WatchHistoryManager.getProgress(resolved.id)
+            val saved = WatchHistoryManager.getProgress(resolved.id) ?: WatchHistoryManager.history.value.find { it.pageUrl.isNotBlank() && it.pageUrl == movie.pageUrl }
             val epsJson = org.json.JSONArray().apply {
                 resolved.episodes.forEach { ep ->
                     put(org.json.JSONObject().apply {
