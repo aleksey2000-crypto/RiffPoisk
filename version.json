@@ -1,6 +1,6 @@
 {
-  "version_code": 22,
-  "version_name": "1.0.21",
+  "version_code": 23,
+  "version_name": "1.0.22",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "Автоматический переход на следующую серию. Экран не гаснет во время просмотра. Список сезонов восстановлен."
+  "changelog": "Продолжение сериала сохраняется между эпизодами и сезонами. Автоматический переход на следующую серию."
 }

@@ -359,9 +359,15 @@ private fun FullscreenPlayerScreen(
         if (ended && !isLocal) {
             val next = episodes.filter { it.season > currentSeason || (it.season == currentSeason && it.number > currentEpisode) }
                 .sortedWith(compareBy({ it.season }, { it.number })).firstOrNull()
-            if (next == null) WatchHistoryManager.removeItem(id)
-            else WatchHistoryManager.saveProgress(WatchHistoryItem(id,title,posterUrl,"",pageUrl,0L,0L,true,
-                next.season,next.number,episodesJson,false,System.currentTimeMillis()))
+            when {
+                next != null -> WatchHistoryManager.saveProgress(WatchHistoryItem(id,title,posterUrl,"",pageUrl,0L,0L,true,
+                    next.season,next.number,episodesJson,false,System.currentTimeMillis()))
+                isSeries -> WatchHistoryManager.saveProgress(WatchHistoryItem(
+                    id, title, posterUrl, "", pageUrl, (dur - 5_000L).coerceAtLeast(0L), dur, true,
+                    currentSeason, currentEpisode, episodesJson, false, System.currentTimeMillis()
+                ))
+                else -> WatchHistoryManager.removeItem(id)
+            }
             return
         }
         WatchHistoryManager.saveProgress(
