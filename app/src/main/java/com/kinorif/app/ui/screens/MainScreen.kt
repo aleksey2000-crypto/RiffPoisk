@@ -98,7 +98,7 @@ fun MainScreen(
         isLoading = false
     }
 
-    suspend fun resolve(movie: Movie, season: Int = 1, episode: Int = 1): Movie? {
+    suspend fun resolve(movie: Movie, season: Int = 1, episode: Int = 1, showUnavailable: Boolean = true): Movie? {
         if (resolvingId != null) return null
         resolvingId = movie.id
         val resolved = try {
@@ -109,33 +109,49 @@ fun MainScreen(
             resolvingId = null
         }
         if (resolved == null || resolved.streamUrl.isBlank()) {
-            unavailable = movie
+            if (showUnavailable) unavailable = movie
             return null
         }
         return resolved
     }
 
+    fun resumeSaved(item: WatchHistoryItem) {
+        PlayerActivity.launch(
+            context = context,
+            id = item.id,
+            urlOrPath = item.streamUrl,
+            title = item.title,
+            posterUrl = item.posterUrl,
+            pageUrl = item.pageUrl,
+            isSeries = item.isSeries,
+            episodesJson = item.episodesJson,
+            season = item.season,
+            episode = item.episode,
+            startPositionMs = item.positionMs
+        )
+    }
+
     fun playMovie(movie: Movie, resume: WatchHistoryItem? = null) {
         scope.launch {
             val savedStream = resume?.streamUrl?.takeIf { it.isNotBlank() }
-            if (savedStream != null) {
+            if (savedStream != null && !resume.isSeries) {
                 detailMovie = null
-                PlayerActivity.launch(
-                    context = context,
-                    id = resume.id,
-                    urlOrPath = savedStream,
-                    title = resume.title,
-                    posterUrl = resume.posterUrl,
-                    pageUrl = resume.pageUrl,
-                    isSeries = resume.isSeries,
-                    episodesJson = resume.episodesJson,
-                    season = resume.season,
-                    episode = resume.episode,
-                    startPositionMs = resume.positionMs
-                )
+                resumeSaved(resume)
                 return@launch
             }
-            val resolved = resolve(movie, resume?.season ?: 1, resume?.episode ?: 1) ?: return@launch
+            val resolved = resolve(
+                movie,
+                resume?.season ?: 1,
+                resume?.episode ?: 1,
+                showUnavailable = savedStream == null
+            )
+            if (resolved == null) {
+                if (resume != null && savedStream != null) {
+                    detailMovie = null
+                    resumeSaved(resume)
+                }
+                return@launch
+            }
             detailMovie = null
             val saved = WatchHistoryManager.getProgress(resolved.id) ?: WatchHistoryManager.history.value.find { it.pageUrl.isNotBlank() && it.pageUrl == movie.pageUrl }
             val epsJson = org.json.JSONArray().apply {

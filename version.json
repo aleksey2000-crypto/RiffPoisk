@@ -1,6 +1,6 @@
 {
-  "version_code": 20,
-  "version_name": "1.0.19",
+  "version_code": 21,
+  "version_name": "1.0.20",
   "apk_url": "https://github.com/aleksey2000-crypto/RiffPoisk/releases/latest/download/RiffPoisk.apk",
-  "changelog": "Ускорен запуск фильмов и серий из каталога и продолжения просмотра."
+  "changelog": "Экран не гаснет во время просмотра. Исправлено восстановление списка серий и сезонов."
 }
